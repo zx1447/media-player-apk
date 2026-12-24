@@ -38,7 +38,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String[] CATS = {"视频", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片", "网盘", "喜欢", "历史"};
+    private static final String[] CATS = {"视频", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片", "网盘", "代理", "喜欢", "历史"};
     private Store store;
     private String cat = "视频";
     private boolean newestFirst = true;
@@ -59,6 +59,16 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
         store = new Store(this);
         newestFirst = store.getBool("newest_first", true);
+        Net.proxyOnlyForeign = store.getBool("proxy_only_foreign", true);
+        Net.proxyEnabled = store.getBool("proxy_enabled", false);
+        if (Net.proxyEnabled) {
+            new Thread(() -> {
+                List<ProxyCore.Node> nodes = loadNodes();
+                int sel = (int) store.getLong("proxy_selected", -1);
+                if (sel >= 0 && sel < nodes.size()) ProxyCore.start(this, nodes.get(sel));
+                else Net.proxyEnabled = false;
+            }).start();
+        }
         buildUi();
         if (!store.getBool("age_ok", false)) {
             new AlertDialog.Builder(this)
@@ -194,6 +204,8 @@ public class MainActivity extends Activity {
             applyFilter();
         } else if (cat.equals("网盘")) {
             showDrives();
+        } else if (cat.equals("代理")) {
+            showProxy();
         } else {
             List<Item> cached = store.cache(cat);
             List<Item> custom = store.custom(cat);
@@ -218,6 +230,7 @@ public class MainActivity extends Activity {
             if (davUrl != null) browseDav(davUrl); else showDrives();
             return;
         }
+        if (cat.equals("代理")) { showProxy(); return; }
         String keyword = search.getText().toString().trim();
         status.setText("正在扫描 " + cat + (keyword.isEmpty() ? "" : "（关键词：" + keyword + "）") + " …");
         String fetchCat = cat;
@@ -277,6 +290,12 @@ public class MainActivity extends Activity {
             case "folder":
                 browseDav(it.url);
                 break;
+            case "proxy_action":
+                proxyAction(it.extra);
+                break;
+            case "node":
+                selectNode(Integer.parseInt(it.extra));
+                break;
             default: { // video / page
                 Intent i = new Intent(this, PlayerActivity.class);
                 i.putExtra("item", it.toJson().toString());
@@ -286,6 +305,20 @@ public class MainActivity extends Activity {
     }
 
     private void onItemLongClick(Item it) {
+        if (it.type.equals("node")) {
+            int idx = Integer.parseInt(it.extra);
+            new AlertDialog.Builder(this).setTitle(it.title)
+                    .setItems(new String[]{"选用并启动", "删除这个节点"}, (d, w) -> {
+                        if (w == 0) selectNode(idx);
+                        else {
+                            List<String> raw = loadNodeRaws();
+                            if (idx < raw.size()) raw.remove(idx);
+                            saveNodeRaws(raw);
+                            showProxy();
+                        }
+                    }).show();
+            return;
+        }
         if (cat.equals("历史")) {
             new AlertDialog.Builder(this).setTitle("清空历史记录？")
                     .setPositiveButton("清空", (d, w) -> { store.clearHistory(); selectCat(cat, false); })
@@ -505,6 +538,178 @@ public class MainActivity extends Activity {
         super.onResume();
         if (cat.equals("喜欢") || cat.equals("历史")) selectCat(cat, false);
         else if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    // ---------- 代理（自带梯子：用户自己的节点） ----------
+    private List<String> loadNodeRaws() {
+        List<String> out = new ArrayList<>();
+        try {
+            JSONArray a = new JSONArray(store.getStr("proxy_nodes", "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.optString(i));
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void saveNodeRaws(List<String> raw) {
+        JSONArray a = new JSONArray();
+        for (String s : raw) a.put(s);
+        store.putStr("proxy_nodes", a.toString());
+    }
+
+    private List<ProxyCore.Node> loadNodes() {
+        List<ProxyCore.Node> out = new ArrayList<>();
+        for (String s : loadNodeRaws()) {
+            ProxyCore.Node n = ProxyCore.parseNode(s);
+            if (n != null) out.add(n);
+        }
+        return out;
+    }
+
+    private void showProxy() {
+        all = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        int sel = (int) store.getLong("proxy_selected", -1);
+        List<ProxyCore.Node> nodes = loadNodes();
+        String state = Net.proxyEnabled && ProxyCore.isRunning() ? "代理运行中"
+                : Net.proxyEnabled ? "代理已开启但核心未运行（点节点重开）" : "代理未开启";
+        Item head = new Item(state + (sel >= 0 && sel < nodes.size() ? "：" + nodes.get(sel).label() : ""),
+                "", "", "抓取和播放走你的节点", "proxy_action", cat, now);
+        head.extra = "power";
+        all.add(head);
+        Item foreign = new Item("仅外站走代理：" + (Net.proxyOnlyForeign ? "开（iwara/fileditch 等）" : "关（全部走代理）"),
+                "", "", "点这里切换", "proxy_action", cat, now - 1);
+        foreign.extra = "foreign";
+        all.add(foreign);
+        Item sub = new Item("导入订阅链接", "", "", "粘贴订阅地址自动拉节点", "proxy_action", cat, now - 2);
+        sub.extra = "sub";
+        all.add(sub);
+        Item paste = new Item("粘贴单个节点", "", "", "vless/trojan/ss/vmess/hysteria2/tuic/socks", "proxy_action", cat, now - 3);
+        paste.extra = "paste";
+        all.add(paste);
+        Item test = new Item("测试代理（查出口 IP）", "", "", "走代理请求一次", "proxy_action", cat, now - 4);
+        test.extra = "test";
+        all.add(test);
+        for (int i = 0; i < nodes.size(); i++) {
+            ProxyCore.Node n = nodes.get(i);
+            Item it = new Item((i == sel ? "● " : "○ ") + n.label(), n.raw, "",
+                    n.server + ":" + n.port + (n.note.isEmpty() ? "" : " · " + n.note), "node", cat, now - 10 - i);
+            it.extra = String.valueOf(i);
+            all.add(it);
+        }
+        status.setText("代理：导入你自己的订阅/节点，点节点启动。支持 vless/trojan/ss/vmess/hysteria2/tuic/socks/http，长按节点删除");
+        applyFilter();
+    }
+
+    private void proxyAction(String action) {
+        switch (action) {
+            case "power": {
+                if (Net.proxyEnabled) {
+                    Net.proxyEnabled = false;
+                    store.putBool("proxy_enabled", false);
+                    new Thread(ProxyCore::stop).start();
+                    Toast.makeText(this, "代理已关", Toast.LENGTH_SHORT).show();
+                    showProxy();
+                } else {
+                    int sel = (int) store.getLong("proxy_selected", -1);
+                    if (sel < 0) Toast.makeText(this, "先导入并点一个节点", Toast.LENGTH_SHORT).show();
+                    else selectNode(sel);
+                }
+                break;
+            }
+            case "foreign":
+                Net.proxyOnlyForeign = !Net.proxyOnlyForeign;
+                store.putBool("proxy_only_foreign", Net.proxyOnlyForeign);
+                showProxy();
+                break;
+            case "sub": {
+                EditText et = new EditText(this);
+                et.setHint("订阅链接 https://…");
+                et.setTextColor(Color.WHITE);
+                new AlertDialog.Builder(this).setTitle("导入订阅").setView(et)
+                        .setPositiveButton("导入", (d, w) -> {
+                            String url = et.getText().toString().trim();
+                            if (url.isEmpty()) return;
+                            status.setText("正在拉订阅…");
+                            new Thread(() -> {
+                                try {
+                                    Net.Resp resp = Net.get(url);
+                                    List<ProxyCore.Node> nodes = ProxyCore.parseSubscription(resp.body);
+                                    runOnUiThread(() -> {
+                                        if (nodes.isEmpty()) {
+                                            status.setText("订阅没解析到节点（HTTP " + resp.code + "）");
+                                        } else {
+                                            List<String> raw = loadNodeRaws();
+                                            for (ProxyCore.Node n : nodes) if (!raw.contains(n.raw)) raw.add(n.raw);
+                                            saveNodeRaws(raw);
+                                            status.setText("导入 " + nodes.size() + " 个节点，点一个启动");
+                                            showProxy();
+                                        }
+                                    });
+                                } catch (Exception e) {
+                                    runOnUiThread(() -> status.setText("拉订阅失败：" + e.getMessage()));
+                                }
+                            }).start();
+                        })
+                        .setNegativeButton("取消", null).show();
+                break;
+            }
+            case "paste": {
+                EditText et = new EditText(this);
+                et.setHint("vless://… 或 trojan://… 一行一个可多行");
+                et.setTextColor(Color.WHITE);
+                new AlertDialog.Builder(this).setTitle("粘贴节点").setView(et)
+                        .setPositiveButton("添加", (d, w) -> {
+                            List<ProxyCore.Node> nodes = ProxyCore.parseSubscription(et.getText().toString());
+                            if (nodes.isEmpty()) { Toast.makeText(this, "没解析到节点", Toast.LENGTH_SHORT).show(); return; }
+                            List<String> raw = loadNodeRaws();
+                            for (ProxyCore.Node n : nodes) if (!raw.contains(n.raw)) raw.add(n.raw);
+                            saveNodeRaws(raw);
+                            showProxy();
+                        })
+                        .setNegativeButton("取消", null).show();
+                break;
+            }
+            case "test": {
+                if (!Net.proxyEnabled) { Toast.makeText(this, "先启动代理", Toast.LENGTH_SHORT).show(); return; }
+                status.setText("测试中…");
+                new Thread(() -> {
+                    try {
+                        // 临时强制走代理查出口
+                        boolean oldOnly = Net.proxyOnlyForeign;
+                        Net.proxyOnlyForeign = false;
+                        Net.Resp resp = Net.get("https://api.ipify.org?format=json");
+                        Net.proxyOnlyForeign = oldOnly;
+                        runOnUiThread(() -> status.setText("出口 IP：" + resp.body.trim() + "（HTTP " + resp.code + "）"));
+                    } catch (Exception e) {
+                        runOnUiThread(() -> status.setText("代理测试失败：" + e.getMessage()));
+                    }
+                }).start();
+                break;
+            }
+        }
+    }
+
+    private void selectNode(int idx) {
+        List<ProxyCore.Node> nodes = loadNodes();
+        if (idx < 0 || idx >= nodes.size()) return;
+        ProxyCore.Node node = nodes.get(idx);
+        if (!node.supported) {
+            Toast.makeText(this, "这个节点不支持：" + node.note, Toast.LENGTH_LONG).show();
+            return;
+        }
+        store.putLong("proxy_selected", idx);
+        status.setText("正在启动代理核心…");
+        new Thread(() -> {
+            String result = ProxyCore.start(this, node);
+            boolean ok = ProxyCore.isRunning();
+            Net.proxyEnabled = ok;
+            store.putBool("proxy_enabled", ok);
+            runOnUiThread(() -> {
+                status.setText(result);
+                showProxy();
+                status.setText(result);
+            });
+        }).start();
     }
 
     // ---------- 列表 ----------

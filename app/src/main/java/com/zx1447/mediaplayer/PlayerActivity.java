@@ -139,7 +139,13 @@ public class PlayerActivity extends Activity {
         Map<String, String> headers = new HashMap<>();
         headers.put("User-Agent", Net.UA);
         if (!item.extra.isEmpty()) headers.put("Authorization", item.extra);
-        video.setVideoURI(Uri.parse(url), headers);
+        String host = Uri.parse(url).getHost();
+        if (Net.proxyApplies(host)) {
+            // 播放器不支持代理，走本地中转（中转再走 SOCKS5 节点）
+            video.setVideoURI(Uri.parse(Relay.wrap(url, item.extra)));
+        } else {
+            video.setVideoURI(Uri.parse(url), headers);
+        }
         video.requestFocus();
         video.start();
     }

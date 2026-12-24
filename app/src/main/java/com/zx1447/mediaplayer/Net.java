@@ -9,6 +9,8 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetSocketAddress;
+import java.net.Proxy;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -17,6 +19,32 @@ import java.util.Map;
 public class Net {
     public static final String UA = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
     private static final Map<String, Bitmap> IMG_CACHE = new HashMap<>();
+
+    // 代理设置（MainActivity 写入）：开启后抓取/图片走本地 SOCKS5
+    public static volatile boolean proxyEnabled = false;
+    public static volatile boolean proxyOnlyForeign = true;
+    private static final String[] FOREIGN = {
+            "iwara.tv", "fileditch", "realbooru.com", "sankaku", "konachan.com",
+            "hentai-cosplay.com", "cosplayjav.pl", "danbooru", "gelbooru", "yande.re",
+            "91dongman", "github.com", "githubusercontent.com"
+    };
+
+    public static boolean proxyApplies(String host) {
+        if (!proxyEnabled || host == null) return false;
+        if (!proxyOnlyForeign) return true;
+        String h = host.toLowerCase();
+        for (String f : FOREIGN) if (h.contains(f)) return true;
+        return false;
+    }
+
+    private static HttpURLConnection open(String url) throws Exception {
+        URL u = new URL(url);
+        if (proxyApplies(u.getHost())) {
+            Proxy p = new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", ProxyCore.SOCKS_PORT));
+            return (HttpURLConnection) u.openConnection(p);
+        }
+        return (HttpURLConnection) u.openConnection();
+    }
 
     public static class Resp {
         public int code;
@@ -27,7 +55,7 @@ public class Net {
     public static Resp get(String url) throws Exception { return request("GET", url, null, null); }
 
     public static Resp request(String method, String url, Map<String, String> headers, String body) throws Exception {
-        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        HttpURLConnection c = open(url);
         c.setRequestMethod(method);
         c.setConnectTimeout(15000);
         c.setReadTimeout(25000);
@@ -70,7 +98,7 @@ public class Net {
             if (b != null) return b;
         }
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            HttpURLConnection c = open(url);
             c.setConnectTimeout(12000);
             c.setReadTimeout(20000);
             c.setInstanceFollowRedirects(true);

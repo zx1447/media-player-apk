@@ -10,6 +10,7 @@
         android:roundIcon="@drawable/ic_launcher"
         android:label="媒体播放器"
         android:theme="@style/AppTheme"
+        android:extractNativeLibs="true"
         android:usesCleartextTraffic="true">
 
         <activity
