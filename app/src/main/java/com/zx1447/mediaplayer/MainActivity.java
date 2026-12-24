@@ -170,6 +170,10 @@ public class MainActivity extends Activity {
         Button add = smallBtn("＋直链");
         add.setOnClickListener(v -> addLinkDialog());
         searchRow.addView(add);
+        Button scanAll = smallBtn("一键扫描更新");
+        scanAll.setBackgroundColor(Color.parseColor("#8E6BC8"));
+        scanAll.setOnClickListener(v -> scanAllCategories());
+        searchRow.addView(scanAll);
         root.addView(searchRow);
 
         status = new TextView(this);
@@ -265,6 +269,47 @@ public class MainActivity extends Activity {
                 all = merged;
                 status.setText(cat + " " + all.size() + " 条" + lastUpdateText(cat) + "｜" + r.status);
                 applyFilter();
+            });
+        }).start();
+    }
+
+    private boolean scanningAll = false;
+
+    private void scanAllCategories() {
+        if (scanningAll) { Toast.makeText(this, "正在扫描中…", Toast.LENGTH_SHORT).show(); return; }
+        scanningAll = true;
+        String[] cats = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片"};
+        status.setText("一键扫描更新开始，共 " + cats.length + " 个区…");
+        new Thread(() -> {
+            StringBuilder summary = new StringBuilder();
+            int totalNew = 0;
+            for (int i = 0; i < cats.length; i++) {
+                String c = cats[i];
+                int progress = i + 1;
+                runOnUiThread(() -> status.setText("一键扫描中 " + progress + "/" + cats.length + "：正在更新「" + c + "」…"));
+                java.util.Set<String> before = new java.util.HashSet<>();
+                for (Item it : store.cache(c)) before.add(it.url);
+                Sources.Result r = Sources.fetch(c, "");
+                int added = 0;
+                if (!r.items.isEmpty()) {
+                    for (Item it : r.items) if (!before.contains(it.url)) added++;
+                    store.putCache(c, r.items);
+                }
+                totalNew += added;
+                summary.append(c).append("：").append(r.items.size()).append("条")
+                        .append(added > 0 ? "（新增" + added + "）" : "")
+                        .append("｜").append(r.status).append("\n");
+            }
+            int finalNew = totalNew;
+            runOnUiThread(() -> {
+                scanningAll = false;
+                status.setText("一键扫描完成，共新增 " + finalNew + " 条" + lastUpdateText(cat));
+                new AlertDialog.Builder(this)
+                        .setTitle("一键扫描更新完成（新增 " + finalNew + " 条）")
+                        .setMessage(summary.toString())
+                        .setPositiveButton("好", (d, w) -> selectCat(cat, false))
+                        .show();
+                selectCat(cat, false);
             });
         }).start();
     }
