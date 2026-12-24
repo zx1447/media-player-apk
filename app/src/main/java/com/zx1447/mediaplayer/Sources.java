@@ -1,0 +1,346 @@
+package com.zx1447.mediaplayer;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class Sources {
+
+    public static class Result {
+        public List<Item> items = new ArrayList<>();
+        public String status = "";
+    }
+
+    private static String enc(String s) {
+        try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
+    }
+
+    private static void dedupe(List<Item> items) {
+        Set<String> seen = new HashSet<>();
+        items.removeIf(it -> it.url.isEmpty() || !seen.add(it.url));
+    }
+
+    public static Result fetch(String cat, String keyword) {
+        Result r = new Result();
+        StringBuilder st = new StringBuilder();
+        long now = System.currentTimeMillis();
+        try {
+            switch (cat) {
+                case "视频": {
+                    Result a = fileditch("https://fileditchalbums.st/sexha6jma8", cat);
+                    r.items.addAll(a.items); st.append(a.status);
+                    break;
+                }
+                case "MMD": {
+                    Result a = iwaraVideos(keyword.isEmpty() ? "" : keyword, cat, "iwara");
+                    r.items.addAll(a.items); st.append(a.status);
+                    break;
+                }
+                case "HMV": {
+                    Result a = iwaraVideos(keyword.isEmpty() ? "HMV" : "HMV " + keyword, cat, "iwara·HMV");
+                    r.items.addAll(a.items); st.append(a.status).append("  ");
+                    Result b = chineseHmv(cat, keyword);
+                    r.items.addAll(b.items); st.append(b.status);
+                    break;
+                }
+                case "里番": {
+                    Result a = iwaraVideos(keyword.isEmpty() ? "里番" : keyword, cat, "iwara·里番");
+                    r.items.addAll(a.items); st.append(a.status).append("  ");
+                    Result b = chineseHmv(cat, keyword);
+                    r.items.addAll(b.items); st.append(b.status);
+                    break;
+                }
+                case "Cosplay": {
+                    // 大尺度真人 cosplay 多渠道
+                    Result a = realbooru(keyword.isEmpty() ? "cosplay" : "cosplay " + keyword, cat, "Realbooru·真人");
+                    r.items.addAll(a.items); st.append(a.status).append("  ");
+                    Result b = sankaku("https://sankakuapi.com/posts", keyword.isEmpty() ? "cosplay rating:e" : "cosplay " + keyword, cat, "Sankaku");
+                    r.items.addAll(b.items); st.append(b.status).append("  ");
+                    Result c = sankaku("https://idol.sankakuapi.com/posts", keyword.isEmpty() ? "cosplay" : "cosplay " + keyword, cat, "IdolComplex·真人");
+                    r.items.addAll(c.items); st.append(c.status).append("  ");
+                    Result d = htmlImages("https://hentai-cosplay.com/", cat, "HentaiCosplay图集");
+                    r.items.addAll(d.items); st.append(d.status).append("  ");
+                    Result e = htmlImages("https://www.meitulu.com/", cat, "中文写真站·每日上新");
+                    r.items.addAll(e.items); st.append(e.status);
+                    break;
+                }
+                case "写真": {
+                    Result a = sankaku("https://idol.sankakuapi.com/posts", keyword, cat, "IdolComplex·真人写真");
+                    r.items.addAll(a.items); st.append(a.status).append("  ");
+                    Result b = realbooru(keyword.isEmpty() ? "bikini" : keyword, cat, "Realbooru·真人");
+                    r.items.addAll(b.items); st.append(b.status).append("  ");
+                    Result c = htmlImages("https://www.meitulu.com/", cat, "中文写真站·每日上新");
+                    r.items.addAll(c.items); st.append(c.status).append("  ");
+                    Result d = htmlImages("https://cosplayjav.pl/", cat, "CosplayJav图集");
+                    r.items.addAll(d.items); st.append(d.status);
+                    break;
+                }
+                case "真人": {
+                    Result a = realbooru(keyword, cat, "Realbooru·真人");
+                    r.items.addAll(a.items); st.append(a.status).append("  ");
+                    Result b = sankaku("https://idol.sankakuapi.com/posts", keyword, cat, "IdolComplex·真人");
+                    r.items.addAll(b.items); st.append(b.status);
+                    break;
+                }
+                case "MMD图片": {
+                    Result a = iwaraImages(keyword, cat);
+                    r.items.addAll(a.items); st.append(a.status).append("  ");
+                    Result b = konachan(keyword.isEmpty() ? "mikumikudance" : keyword, cat, "Konachan·MMD");
+                    r.items.addAll(b.items); st.append(b.status);
+                    break;
+                }
+                default:
+                    st.append("本区无自动来源，可粘贴直链添加");
+            }
+        } catch (Exception e) {
+            st.append("抓取异常:").append(e.getMessage());
+        }
+        dedupe(r.items);
+        // 无时间戳的按抓取顺序排（越靠前越新）
+        for (int i = 0; i < r.items.size(); i++) {
+            if (r.items.get(i).ts <= 0) r.items.get(i).ts = now - i * 1000L;
+        }
+        r.status = st.toString();
+        return r;
+    }
+
+    // ---------- fileditch 相册 ----------
+    public static Result fileditch(String albumUrl, String cat) {
+        Result r = new Result();
+        int okPages = 0, lastCode = 0;
+        for (int p = 1; p <= 5; p++) {
+            try {
+                String url = albumUrl + (albumUrl.contains("?") ? "&" : "?") + "p=" + p;
+                Net.Resp resp = Net.get(url);
+                lastCode = resp.code;
+                if (resp.code != 200) break;
+                okPages++;
+                Matcher m = Pattern.compile("href=\"(https?://[^\"]+\\.mp4[^\"]*)\"").matcher(resp.body);
+                int before = r.items.size();
+                while (m.find()) {
+                    String link = Net.unescape(m.group(1));
+                    String name = link.substring(link.lastIndexOf('/') + 1);
+                    r.items.add(new Item(name, link, "", "fileditch相册", "video", cat, 0));
+                }
+                if (r.items.size() == before) break;
+            } catch (Exception e) {
+                lastCode = -1;
+                break;
+            }
+        }
+        dedupe(r.items);
+        r.status = "fileditch:" + (r.items.isEmpty() ? "✗" + lastCode + "(挡抓取就粘贴直链)" : "✓" + r.items.size() + "个/" + okPages + "页");
+        return r;
+    }
+
+    // ---------- iwara 视频 ----------
+    public static Result iwaraVideos(String query, String cat, String label) {
+        Result r = new Result();
+        try {
+            String url = "https://www.iwara.tv/videos?sort=date" + (query.isEmpty() ? "" : "&query=" + enc(query));
+            Net.Resp resp = Net.get(url);
+            if (resp.code != 200) { r.status = label + ":✗" + resp.code; return r; }
+            String html = resp.body;
+            Matcher m = Pattern.compile("href=\"((?:https://www\\.iwara\\.tv)?/video/[A-Za-z0-9_-]+[^\"]*)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(html);
+            Set<String> seen = new HashSet<>();
+            while (m.find() && r.items.size() < 60) {
+                String link = Net.unescape(m.group(1));
+                if (!link.startsWith("http")) link = "https://www.iwara.tv" + link;
+                if (!seen.add(link)) continue;
+                String title = Net.stripTags(m.group(2));
+                if (title.isEmpty() || title.length() < 2) continue;
+                Item it = new Item(title, link, "", label, "page", cat, 0);
+                int from = Math.max(0, m.start() - 1500);
+                int to = Math.min(html.length(), m.end() + 2500);
+                String chunk = html.substring(from, to);
+                Matcher am = Pattern.compile("href=\"((?:https://www\\.iwara\\.tv)?/profile/[^\"]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(chunk);
+                if (am.find()) {
+                    String au = Net.unescape(am.group(1));
+                    it.authorUrl = au.startsWith("http") ? au : "https://www.iwara.tv" + au;
+                    it.author = Net.stripTags(am.group(2));
+                }
+                Matcher im = Pattern.compile("(?:src|data-src)=\"(https?://[^\"]+\\.(?:jpg|png|webp)[^\"]*)\"").matcher(chunk);
+                if (im.find()) it.thumb = Net.unescape(im.group(1));
+                r.items.add(it);
+            }
+            r.status = label + ":" + (r.items.isEmpty() ? "✗没解析到(可能需登录/挡抓取)" : "✓" + r.items.size());
+        } catch (Exception e) {
+            r.status = label + ":✗" + e.getMessage();
+        }
+        return r;
+    }
+
+    // iwara 详情页解析直链（播放前调用）
+    public static String iwaraResolve(String pageUrl) {
+        try {
+            Net.Resp resp = Net.get(pageUrl);
+            if (resp.code != 200) return null;
+            Matcher m = Pattern.compile("(https?://[^\"'\\\\ ]+\\.(?:mp4|m3u8)[^\"'\\\\ ]*)").matcher(resp.body);
+            while (m.find()) {
+                String u = Net.unescape(m.group(1));
+                if (!u.contains("thumbnail") && !u.contains("preview")) return u;
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    public static Result iwaraImages(String query, String cat) {
+        Result r = new Result();
+        try {
+            String url = "https://www.iwara.tv/images?sort=date" + (query.isEmpty() ? "" : "&query=" + enc(query));
+            Net.Resp resp = Net.get(url);
+            if (resp.code != 200) { r.status = "iwara图片:✗" + resp.code; return r; }
+            Matcher m = Pattern.compile("(?:src|data-src)=\"(https?://[^\"]+\\.(?:jpg|png|webp)[^\"]*)\"").matcher(resp.body);
+            Set<String> seen = new HashSet<>();
+            while (m.find() && r.items.size() < 60) {
+                String u = Net.unescape(m.group(1));
+                if (u.contains("avatar") || u.contains("logo") || !seen.add(u)) continue;
+                r.items.add(new Item("iwara图片", u, u, "iwara图片区", "image", cat, 0));
+            }
+            r.status = "iwara图片:" + (r.items.isEmpty() ? "✗没解析到" : "✓" + r.items.size());
+        } catch (Exception e) {
+            r.status = "iwara图片:✗" + e.getMessage();
+        }
+        return r;
+    }
+
+    // ---------- 中文里番/HMV 站（地址常换，抓不到标状态） ----------
+    public static Result chineseHmv(String cat, String keyword) {
+        Result r = new Result();
+        String[] sites = {"https://91dongman88.pages.dev/"};
+        for (String site : sites) {
+            try {
+                Net.Resp resp = Net.get(site);
+                if (resp.code != 200) { r.status = "中文里番站:✗" + resp.code + "(地址常换，可粘贴直链)"; continue; }
+                Matcher m = Pattern.compile("(https?://[^\"'\\\\ ]+\\.(?:mp4|m3u8)[^\"'\\\\ ]*)").matcher(resp.body);
+                while (m.find() && r.items.size() < 30) {
+                    String u = Net.unescape(m.group(1));
+                    r.items.add(new Item(u.substring(u.lastIndexOf('/') + 1), u, "", "中文里番站", "video", cat, 0));
+                }
+                r.status = "中文里番站:" + (r.items.isEmpty() ? "✗首页无直链(需进站复制直链粘贴)" : "✓" + r.items.size());
+            } catch (Exception e) {
+                r.status = "中文里番站:✗" + e.getMessage();
+            }
+        }
+        return r;
+    }
+
+    // ---------- Realbooru 真人（API 已关，网页抓取） ----------
+    public static Result realbooru(String tags, String cat, String label) {
+        Result r = new Result();
+        try {
+            String url = "https://realbooru.com/index.php?page=post&s=list&tags=" + enc(tags.replace(' ', '+'));
+            Net.Resp resp = Net.get(url);
+            if (resp.code != 200) { r.status = label + ":✗" + resp.code; return r; }
+            Matcher m = Pattern.compile("thumbnails/([0-9a-f]{2})/([0-9a-f]{2})/thumbnail_([0-9a-f]{32})\\.(jpg|png|webp)").matcher(resp.body);
+            Set<String> seen = new HashSet<>();
+            while (m.find() && r.items.size() < 60) {
+                String md5 = m.group(3);
+                if (!seen.add(md5)) continue;
+                String thumb = "https://realbooru.com/thumbnails/" + m.group(1) + "/" + m.group(2) + "/thumbnail_" + md5 + "." + m.group(4);
+                String full = "https://realbooru.com/images/" + m.group(1) + "/" + m.group(2) + "/" + md5 + "." + m.group(4);
+                Item it = new Item("真人 " + md5.substring(0, 8), full, thumb, label, "image", cat, 0);
+                r.items.add(it);
+            }
+            r.status = label + ":" + (r.items.isEmpty() ? "✗没解析到" : "✓" + r.items.size());
+        } catch (Exception e) {
+            r.status = label + ":✗" + e.getMessage();
+        }
+        return r;
+    }
+
+    // ---------- Sankaku / IdolComplex API ----------
+    public static Result sankaku(String apiBase, String tags, String cat, String label) {
+        Result r = new Result();
+        try {
+            String url = apiBase + "?limit=40" + (tags.isEmpty() ? "" : "&tags=" + enc(tags));
+            Net.Resp resp = Net.get(url);
+            if (resp.code != 200) { r.status = label + ":✗" + resp.code; return r; }
+            JSONArray a = new JSONArray(resp.body);
+            int noUrl = 0;
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                String file = o.optString("file_url");
+                if (file.isEmpty() || file.equals("null")) file = o.optString("sample_url");
+                if (file.isEmpty() || file.equals("null")) file = o.optString("preview_url");
+                if (file.isEmpty() || file.equals("null")) { noUrl++; continue; }
+                String thumb = o.optString("preview_url");
+                if (thumb.isEmpty() || thumb.equals("null")) thumb = file;
+                Item it = new Item(label + " " + o.optString("id"), file, thumb, label, "image", cat, 0);
+                JSONObject author = o.optJSONObject("author");
+                if (author != null) it.author = author.optString("display_name", author.optString("name"));
+                JSONObject created = o.optJSONObject("created_at");
+                if (created != null) it.ts = created.optLong("s") * 1000L;
+                JSONArray tg = o.optJSONArray("tags");
+                if (tg != null && tg.length() > 0) {
+                    StringBuilder sb = new StringBuilder();
+                    for (int j = 0; j < Math.min(4, tg.length()); j++) {
+                        JSONObject t = tg.optJSONObject(j);
+                        if (t != null) sb.append(t.optString("name_en")).append(' ');
+                    }
+                    if (sb.length() > 0) it.title = sb.toString().trim();
+                }
+                r.items.add(it);
+            }
+            r.status = label + ":" + (r.items.isEmpty()
+                    ? "✗" + (noUrl > 0 ? "直链需登录(" + noUrl + "条)" : "无结果")
+                    : "✓" + r.items.size() + (noUrl > 0 ? "(另" + noUrl + "条需登录)" : ""));
+        } catch (Exception e) {
+            r.status = label + ":✗" + e.getMessage();
+        }
+        return r;
+    }
+
+    // ---------- Konachan API ----------
+    public static Result konachan(String tags, String cat, String label) {
+        Result r = new Result();
+        try {
+            String url = "https://konachan.com/post.json?limit=40&tags=" + enc(tags);
+            Net.Resp resp = Net.get(url);
+            if (resp.code != 200) { r.status = label + ":✗" + resp.code; return r; }
+            JSONArray a = new JSONArray(resp.body);
+            for (int i = 0; i < a.length(); i++) {
+                JSONObject o = a.getJSONObject(i);
+                String file = o.optString("file_url");
+                if (file.isEmpty()) continue;
+                Item it = new Item(o.optString("tags"), file, o.optString("preview_url", file), label, "image", cat, o.optLong("created_at") * 1000L);
+                it.author = o.optString("author");
+                r.items.add(it);
+            }
+            r.status = label + ":" + (r.items.isEmpty() ? "✗无结果" : "✓" + r.items.size());
+        } catch (Exception e) {
+            r.status = label + ":✗" + e.getMessage();
+        }
+        return r;
+    }
+
+    // ---------- 图集站通用图片扫描 ----------
+    public static Result htmlImages(String siteUrl, String cat, String label) {
+        Result r = new Result();
+        try {
+            Net.Resp resp = Net.get(siteUrl);
+            if (resp.code != 200) { r.status = label + ":✗" + resp.code; return r; }
+            Matcher m = Pattern.compile("(?:src|data-src|data-original)=\"(https?://[^\"]+\\.(?:jpg|jpeg|png|webp)[^\"]*)\"").matcher(resp.body);
+            Set<String> seen = new HashSet<>();
+            while (m.find() && r.items.size() < 40) {
+                String u = Net.unescape(m.group(1));
+                String low = u.toLowerCase();
+                if (low.contains("logo") || low.contains("avatar") || low.contains("icon") || low.contains("banner")) continue;
+                if (!seen.add(u)) continue;
+                r.items.add(new Item(label, u, u, label, "image", cat, 0));
+            }
+            r.status = label + ":" + (r.items.isEmpty() ? "✗没解析到" : "✓" + r.items.size());
+        } catch (Exception e) {
+            r.status = label + ":✗" + e.getMessage();
+        }
+        return r;
+    }
+}

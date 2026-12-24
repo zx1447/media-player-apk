@@ -1,0 +1,118 @@
+package com.zx1447.mediaplayer;
+
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Map;
+
+public class Net {
+    public static final String UA = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36";
+    private static final Map<String, Bitmap> IMG_CACHE = new HashMap<>();
+
+    public static class Resp {
+        public int code;
+        public String body = "";
+        public String finalUrl = "";
+    }
+
+    public static Resp get(String url) throws Exception { return request("GET", url, null, null); }
+
+    public static Resp request(String method, String url, Map<String, String> headers, String body) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod(method);
+        c.setConnectTimeout(15000);
+        c.setReadTimeout(25000);
+        c.setInstanceFollowRedirects(true);
+        c.setRequestProperty("User-Agent", UA);
+        c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/json,*/*");
+        c.setRequestProperty("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+        if (headers != null) for (Map.Entry<String, String> e : headers.entrySet()) c.setRequestProperty(e.getKey(), e.getValue());
+        if (body != null) {
+            c.setDoOutput(true);
+            OutputStream os = c.getOutputStream();
+            os.write(body.getBytes(StandardCharsets.UTF_8));
+            os.close();
+        }
+        Resp r = new Resp();
+        r.code = c.getResponseCode();
+        r.finalUrl = c.getURL().toString();
+        InputStream in = r.code >= 400 ? c.getErrorStream() : c.getInputStream();
+        if (in != null) {
+            BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            int total = 0;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+                total += line.length();
+                if (total > 4_000_000) break;
+            }
+            br.close();
+            r.body = sb.toString();
+        }
+        c.disconnect();
+        return r;
+    }
+
+    public static Bitmap image(String url) {
+        if (url == null || url.isEmpty()) return null;
+        synchronized (IMG_CACHE) {
+            Bitmap b = IMG_CACHE.get(url);
+            if (b != null) return b;
+        }
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(20000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", UA);
+            if (c.getResponseCode() != 200) { c.disconnect(); return null; }
+            InputStream in = c.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                bos.write(buf, 0, n);
+                if (bos.size() > 12_000_000) break;
+            }
+            in.close();
+            c.disconnect();
+            byte[] data = bos.toByteArray();
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(data, 0, data.length, o);
+            int sample = 1;
+            while (o.outWidth / sample > 1080 || o.outHeight / sample > 1080) sample *= 2;
+            BitmapFactory.Options o2 = new BitmapFactory.Options();
+            o2.inSampleSize = sample;
+            Bitmap bmp = BitmapFactory.decodeByteArray(data, 0, data.length, o2);
+            if (bmp != null) synchronized (IMG_CACHE) {
+                if (IMG_CACHE.size() > 120) IMG_CACHE.clear();
+                IMG_CACHE.put(url, bmp);
+            }
+            return bmp;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static String unescape(String s) {
+        if (s == null) return "";
+        return s.replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">").replace("\\/", "/").trim();
+    }
+
+    public static String stripTags(String s) {
+        if (s == null) return "";
+        return unescape(s.replaceAll("<[^>]+>", " ")).replaceAll("\\s+", " ").trim();
+    }
+}

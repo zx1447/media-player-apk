@@ -1,0 +1,573 @@
+package com.zx1447.mediaplayer;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.net.Uri;
+import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
+import android.util.Base64;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.BaseAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ListView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public class MainActivity extends Activity {
+    private static final String[] CATS = {"视频", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片", "网盘", "喜欢", "历史"};
+    private Store store;
+    private String cat = "视频";
+    private boolean newestFirst = true;
+    private List<Item> all = new ArrayList<>();      // 当前区全部
+    private List<Item> shown = new ArrayList<>();    // 搜索过滤后
+    private ItemAdapter adapter;
+    private TextView status;
+    private EditText search;
+    private Button sortBtn;
+    private LinearLayout tabs;
+    // 网盘浏览状态
+    private String davUrl = null;
+    private String davAuth = "";
+    private String davName = "";
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        store = new Store(this);
+        newestFirst = store.getBool("newest_first", true);
+        buildUi();
+        if (!store.getBool("age_ok", false)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("年龄确认")
+                    .setMessage("本应用包含成年人内容，仅限 18 岁以上使用。继续即表示你已成年。")
+                    .setCancelable(false)
+                    .setPositiveButton("我已成年，进入", (d, w) -> { store.putBool("age_ok", true); selectCat(cat, true); })
+                    .setNegativeButton("退出", (d, w) -> finish())
+                    .show();
+        } else {
+            selectCat(cat, true);
+        }
+    }
+
+    private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
+
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(12), dp(10), dp(12), dp(4));
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.drawable.ic_launcher);
+        header.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        TextView title = new TextView(this);
+        title.setText("  媒体播放器");
+        title.setTextColor(Color.WHITE);
+        title.setTextSize(20);
+        header.addView(title);
+        root.addView(header);
+
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
+        for (String c : CATS) {
+            Button b = new Button(this);
+            b.setText(c);
+            b.setTag(c);
+            b.setOnClickListener(v -> selectCat(c, false));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            tabs.addView(b, lp);
+        }
+        hsv.addView(tabs);
+        root.addView(hsv);
+
+        LinearLayout searchRow = new LinearLayout(this);
+        searchRow.setOrientation(LinearLayout.HORIZONTAL);
+        searchRow.setPadding(dp(10), dp(4), dp(10), dp(2));
+        search = new EditText(this);
+        search.setHint("搜索本区资源（标题/作者/来源）");
+        search.setTextColor(Color.WHITE);
+        search.setHintTextColor(Color.parseColor("#777777"));
+        search.setBackgroundColor(Color.parseColor("#1A1A1A"));
+        search.setPadding(dp(12), dp(8), dp(12), dp(8));
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) { applyFilter(); }
+            public void afterTextChanged(Editable s) {}
+        });
+        searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1f));
+        sortBtn = smallBtn(newestFirst ? "最新" : "最旧");
+        sortBtn.setOnClickListener(v -> {
+            newestFirst = !newestFirst;
+            store.putBool("newest_first", newestFirst);
+            sortBtn.setText(newestFirst ? "最新" : "最旧");
+            applyFilter();
+        });
+        searchRow.addView(sortBtn);
+        Button refresh = smallBtn("刷新");
+        refresh.setOnClickListener(v -> refreshCurrent());
+        searchRow.addView(refresh);
+        Button add = smallBtn("＋直链");
+        add.setOnClickListener(v -> addLinkDialog());
+        searchRow.addView(add);
+        root.addView(searchRow);
+
+        status = new TextView(this);
+        status.setTextColor(Color.parseColor("#999999"));
+        status.setTextSize(12);
+        status.setPadding(dp(14), dp(2), dp(14), dp(6));
+        root.addView(status);
+
+        ListView list = new ListView(this);
+        list.setBackgroundColor(Color.BLACK);
+        list.setDividerHeight(1);
+        adapter = new ItemAdapter();
+        list.setAdapter(adapter);
+        list.setOnItemClickListener((parent, view, pos, id) -> onItemClick(shown.get(pos)));
+        list.setOnItemLongClickListener((parent, view, pos, id) -> { onItemLongClick(shown.get(pos)); return true; });
+        root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1f));
+        setContentView(root);
+    }
+
+    private Button smallBtn(String s) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setTextColor(Color.WHITE);
+        b.setBackgroundColor(Color.parseColor("#222222"));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(dp(4), 0, 0, 0);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    private void paintTabs() {
+        for (int i = 0; i < tabs.getChildCount(); i++) {
+            Button b = (Button) tabs.getChildAt(i);
+            boolean on = cat.equals(b.getTag());
+            b.setBackgroundColor(Color.parseColor(on ? "#8E6BC8" : "#222222"));
+            b.setTextColor(Color.WHITE);
+        }
+    }
+
+    private void selectCat(String c, boolean first) {
+        cat = c;
+        davUrl = null;
+        paintTabs();
+        search.setText("");
+        if (cat.equals("喜欢")) {
+            all = store.favorites();
+            status.setText("我的喜欢 " + all.size() + " 条（点爱心取消）");
+            applyFilter();
+        } else if (cat.equals("历史")) {
+            all = store.history();
+            status.setText("历史记录 " + all.size() + " 条（长按可清空）");
+            applyFilter();
+        } else if (cat.equals("网盘")) {
+            showDrives();
+        } else {
+            List<Item> cached = store.cache(cat);
+            List<Item> custom = store.custom(cat);
+            all = new ArrayList<>(custom);
+            all.addAll(cached);
+            long age = System.currentTimeMillis() - store.cacheTs(cat);
+            boolean autoCat = cat.equals("HMV") || cat.equals("写真") || cat.equals("Cosplay") || cat.equals("真人") || cat.equals("MMD图片");
+            if (cached.isEmpty() || (autoCat && age > 4 * 3600_000L)) {
+                status.setText("正在扫描 " + cat + " …");
+                applyFilter();
+                refreshCurrent();
+            } else {
+                status.setText(cat + " " + all.size() + " 条（缓存，点刷新重扫" + (autoCat ? "，每4小时自动更新" : "") + "）");
+                applyFilter();
+            }
+        }
+    }
+
+    private void refreshCurrent() {
+        if (cat.equals("喜欢") || cat.equals("历史")) { selectCat(cat, false); return; }
+        if (cat.equals("网盘")) {
+            if (davUrl != null) browseDav(davUrl); else showDrives();
+            return;
+        }
+        String keyword = search.getText().toString().trim();
+        status.setText("正在扫描 " + cat + (keyword.isEmpty() ? "" : "（关键词：" + keyword + "）") + " …");
+        String fetchCat = cat;
+        new Thread(() -> {
+            Sources.Result r = Sources.fetch(fetchCat, keyword);
+            runOnUiThread(() -> {
+                if (!fetchCat.equals(cat)) return;
+                if (!r.items.isEmpty()) store.putCache(cat, r.items);
+                List<Item> merged = new ArrayList<>(store.custom(cat));
+                merged.addAll(r.items.isEmpty() ? store.cache(cat) : r.items);
+                all = merged;
+                status.setText(cat + " " + all.size() + " 条｜" + r.status);
+                applyFilter();
+            });
+        }).start();
+    }
+
+    private void applyFilter() {
+        String q = search == null ? "" : search.getText().toString().trim().toLowerCase();
+        shown = new ArrayList<>();
+        for (Item it : all) {
+            if (q.isEmpty() || it.title.toLowerCase().contains(q)
+                    || it.author.toLowerCase().contains(q) || it.source.toLowerCase().contains(q)) {
+                shown.add(it);
+            }
+        }
+        shown.sort(Comparator.comparingLong((Item it) -> it.ts));
+        if (newestFirst) java.util.Collections.reverse(shown);
+        if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    private void onItemClick(Item it) {
+        switch (it.type) {
+            case "image": {
+                List<Item> imgs = new ArrayList<>();
+                int idx = 0;
+                for (Item x : shown) if (x.type.equals("image")) { if (x == it) idx = imgs.size(); imgs.add(x); }
+                JSONArray a = new JSONArray();
+                for (Item x : imgs) a.put(x.toJson());
+                Intent i = new Intent(this, ImageActivity.class);
+                i.putExtra("items", a.toString());
+                i.putExtra("index", idx);
+                startActivity(i);
+                break;
+            }
+            case "drive":
+                driveDialog(it);
+                break;
+            case "server": {
+                // extra = name|url|user|pass
+                String[] p = it.extra.split("\\|", -1);
+                davName = p[0];
+                davAuth = "Basic " + Base64.encodeToString((p[2] + ":" + p[3]).getBytes(StandardCharsets.UTF_8), Base64.NO_WRAP);
+                browseDav(p[1]);
+                break;
+            }
+            case "folder":
+                browseDav(it.url);
+                break;
+            default: { // video / page
+                Intent i = new Intent(this, PlayerActivity.class);
+                i.putExtra("item", it.toJson().toString());
+                startActivity(i);
+            }
+        }
+    }
+
+    private void onItemLongClick(Item it) {
+        if (cat.equals("历史")) {
+            new AlertDialog.Builder(this).setTitle("清空历史记录？")
+                    .setPositiveButton("清空", (d, w) -> { store.clearHistory(); selectCat(cat, false); })
+                    .setNegativeButton("取消", null).show();
+            return;
+        }
+        List<String> opts = new ArrayList<>();
+        opts.add(store.isFav(it) ? "取消收藏" : "收藏");
+        if (!it.authorUrl.isEmpty()) opts.add("作者主页：" + it.author);
+        opts.add("原站打开");
+        if (it.type.equals("server")) opts.add("删除这个网盘");
+        new AlertDialog.Builder(this)
+                .setTitle(it.title)
+                .setItems(opts.toArray(new String[0]), (d, w) -> {
+                    String o = opts.get(w);
+                    if (o.contains("收藏")) { store.toggleFav(it); adapter.notifyDataSetChanged(); }
+                    else if (o.startsWith("作者主页")) openUrl(it.authorUrl);
+                    else if (o.equals("原站打开")) openUrl(it.url);
+                    else if (o.equals("删除这个网盘")) {
+                        String[] p = it.extra.split("\\|", -1);
+                        store.removeWebdav(Integer.parseInt(p[4]));
+                        showDrives();
+                    }
+                }).show();
+    }
+
+    private void openUrl(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (Exception e) { Toast.makeText(this, "打不开链接", Toast.LENGTH_SHORT).show(); }
+    }
+
+    private void addLinkDialog() {
+        EditText et = new EditText(this);
+        et.setHint("粘贴视频/图片直链，或 fileditch 相册链接");
+        et.setTextColor(Color.WHITE);
+        new AlertDialog.Builder(this)
+                .setTitle("添加直链到「" + cat + "」")
+                .setView(et)
+                .setPositiveButton("添加", (d, w) -> {
+                    String url = et.getText().toString().trim();
+                    if (url.isEmpty()) return;
+                    if (url.contains("fileditchalbums")) {
+                        status.setText("正在抓取相册…");
+                        new Thread(() -> {
+                            Sources.Result r = Sources.fileditch(url, cat.equals("网盘") || cat.equals("喜欢") || cat.equals("历史") ? "视频" : cat);
+                            runOnUiThread(() -> {
+                                for (Item it : r.items) store.addCustom(it);
+                                status.setText(r.status);
+                                selectCat(cat, false);
+                            });
+                        }).start();
+                        return;
+                    }
+                    String low = url.toLowerCase();
+                    boolean img = low.contains(".jpg") || low.contains(".png") || low.contains(".webp") || low.contains(".jpeg");
+                    Item it = new Item(url.substring(url.lastIndexOf('/') + 1), url, img ? url : "",
+                            "手动添加", img ? "image" : "video",
+                            (cat.equals("网盘") || cat.equals("喜欢") || cat.equals("历史")) ? "视频" : cat,
+                            System.currentTimeMillis());
+                    store.addCustom(it);
+                    Toast.makeText(this, "已添加", Toast.LENGTH_SHORT).show();
+                    selectCat(cat, false);
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    // ---------- 网盘 ----------
+    private void showDrives() {
+        all = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        all.add(new Item("谷歌网盘 Google Drive", "", "", "点按钮连接", "drive", cat, now));
+        all.add(new Item("移动云盘", "", "", "点按钮连接", "drive", cat, now - 1));
+        all.add(new Item("PikPak", "", "", "点按钮连接", "drive", cat, now - 2));
+        JSONArray servers = store.webdavServers();
+        for (int i = 0; i < servers.length(); i++) {
+            JSONObject o = servers.optJSONObject(i);
+            if (o == null) continue;
+            Item it = new Item("WebDAV：" + o.optString("name"), o.optString("url"), "",
+                    o.optString("url"), "server", cat, now - 10 - i);
+            it.extra = o.optString("name") + "|" + o.optString("url") + "|" + o.optString("user") + "|" + o.optString("pass") + "|" + i;
+            all.add(it);
+        }
+        Item add = new Item("＋ 添加 WebDAV 网盘", "", "", "地址/账号/密码", "drive", cat, 1);
+        add.extra = "add_webdav";
+        all.add(add);
+        status.setText("网盘：点谷歌/移动/PikPak 连接，或添加 WebDAV（长按已添加的网盘可删除）");
+        applyFilter();
+    }
+
+    private void driveDialog(Item it) {
+        if (it.extra.equals("add_webdav")) { webdavForm(""); return; }
+        String msg;
+        if (it.title.contains("谷歌")) {
+            msg = "谷歌网盘没有给这类应用开放一键授权登录。\n\n可用办法：用支持 WebDAV 的中转服务把谷歌网盘转成 WebDAV 地址，再点「＋ 添加 WebDAV 网盘」填进去，就能在本应用里浏览播放。";
+        } else if (it.title.contains("移动")) {
+            msg = "移动云盘没有开放第三方一键授权登录。\n\n可用办法：在移动云盘里开启 WebDAV（会员功能，设置里能看到地址/账号/密码），再点「＋ 添加 WebDAV 网盘」填进去浏览播放。";
+        } else {
+            msg = "PikPak 没有开放第三方一键授权登录。\n\n可用办法：PikPak 会员有 WebDAV 功能，在 PikPak 设置里查看 WebDAV 地址/账号/密码，再点「＋ 添加 WebDAV 网盘」填进去浏览播放。";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle(it.title)
+                .setMessage(msg)
+                .setPositiveButton("去添加 WebDAV", (d, w) -> webdavForm(""))
+                .setNegativeButton("知道了", null)
+                .show();
+    }
+
+    private void webdavForm(String presetUrl) {
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.setPadding(dp(20), dp(8), dp(20), dp(8));
+        EditText name = field(form, "备注名（如 PikPak）");
+        EditText url = field(form, "WebDAV 地址 https://…");
+        url.setText(presetUrl);
+        EditText user = field(form, "账号");
+        EditText pass = field(form, "密码");
+        pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        new AlertDialog.Builder(this)
+                .setTitle("添加 WebDAV 网盘")
+                .setView(form)
+                .setPositiveButton("保存并连接", (d, w) -> {
+                    String u = url.getText().toString().trim();
+                    if (u.isEmpty()) { Toast.makeText(this, "地址不能为空", Toast.LENGTH_SHORT).show(); return; }
+                    if (!u.endsWith("/")) u += "/";
+                    store.addWebdav(name.getText().toString().trim().isEmpty() ? "网盘" : name.getText().toString().trim(),
+                            u, user.getText().toString().trim(), pass.getText().toString());
+                    showDrives();
+                    Toast.makeText(this, "已保存，点它浏览", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private EditText field(LinearLayout parent, String hint) {
+        EditText et = new EditText(this);
+        et.setHint(hint);
+        et.setSingleLine(true);
+        parent.addView(et);
+        return et;
+    }
+
+    private void browseDav(String url) {
+        davUrl = url;
+        status.setText("正在打开网盘目录…");
+        new Thread(() -> {
+            try {
+                Map<String, String> headers = new HashMap<>();
+                headers.put("Authorization", davAuth);
+                headers.put("Depth", "1");
+                headers.put("Content-Type", "application/xml; charset=utf-8");
+                String body = "<?xml version=\"1.0\"?><propfind xmlns=\"DAV:\"><prop><displayname/><resourcetype/><getcontentlength/></prop></propfind>";
+                Net.Resp resp = Net.request("PROPFIND", url, headers, body);
+                List<Item> items = new ArrayList<>();
+                if (resp.code == 207 || resp.code == 200) {
+                    Matcher m = Pattern.compile("<[^>]*:?response[^>]*>(.*?)</[^>]*:?response>", Pattern.DOTALL).matcher(resp.body);
+                    boolean first = true;
+                    long now = System.currentTimeMillis();
+                    int idx = 0;
+                    while (m.find()) {
+                        String block = m.group(1);
+                        Matcher hm = Pattern.compile("<[^>]*:?href[^>]*>(.*?)</[^>]*:?href>", Pattern.DOTALL).matcher(block);
+                        if (!hm.find()) continue;
+                        String href = Net.unescape(hm.group(1).trim());
+                        if (first) { first = false; continue; } // 当前目录本身
+                        boolean isDir = block.contains("collection");
+                        String full = href.startsWith("http") ? href : originOf(url) + href;
+                        String name = href;
+                        try { name = URLDecoder.decode(href, "UTF-8"); } catch (Exception ignored) {}
+                        name = name.replaceAll("/+$", "");
+                        name = name.substring(name.lastIndexOf('/') + 1);
+                        String low = name.toLowerCase();
+                        String type = isDir ? "folder"
+                                : (low.endsWith(".jpg") || low.endsWith(".png") || low.endsWith(".webp") || low.endsWith(".jpeg") || low.endsWith(".gif")) ? "image"
+                                : "video";
+                        Item it = new Item((isDir ? "📁 " : "") + name, full, type.equals("image") ? full : "",
+                                davName + "·WebDAV", type, "网盘", now - idx++);
+                        it.extra = davAuth;
+                        items.add(it);
+                    }
+                }
+                int code = resp.code;
+                runOnUiThread(() -> {
+                    all = items;
+                    status.setText(items.isEmpty()
+                            ? "网盘目录为空或连接失败（HTTP " + code + "），检查地址/账号/密码"
+                            : davName + "：" + items.size() + " 项（点文件夹进入，视频直接播）");
+                    applyFilter();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> status.setText("网盘连接失败：" + e.getMessage()));
+            }
+        }).start();
+    }
+
+    private String originOf(String url) {
+        try {
+            java.net.URL u = new java.net.URL(url);
+            return u.getProtocol() + "://" + u.getHost() + (u.getPort() > 0 ? ":" + u.getPort() : "");
+        } catch (Exception e) { return ""; }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (cat.equals("网盘") && davUrl != null) {
+            String parent = davUrl.replaceAll("/[^/]+/?$", "/");
+            if (parent.length() > 10 && !parent.equals(davUrl)) { browseDav(parent); return; }
+            davUrl = null;
+            showDrives();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (cat.equals("喜欢") || cat.equals("历史")) selectCat(cat, false);
+        else if (adapter != null) adapter.notifyDataSetChanged();
+    }
+
+    // ---------- 列表 ----------
+    private class ItemAdapter extends BaseAdapter {
+        public int getCount() { return shown.size(); }
+        public Object getItem(int pos) { return shown.get(pos); }
+        public long getItemId(int pos) { return pos; }
+
+        public View getView(int pos, View convert, ViewGroup parent) {
+            Item it = shown.get(pos);
+            LinearLayout row = new LinearLayout(MainActivity.this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setBackgroundColor(Color.BLACK);
+            row.setPadding(dp(10), dp(8), dp(6), dp(8));
+
+            ImageView thumb = new ImageView(MainActivity.this);
+            thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            thumb.setBackgroundColor(Color.parseColor("#1A1A1A"));
+            row.addView(thumb, new LinearLayout.LayoutParams(dp(84), dp(84)));
+            if (!it.thumb.isEmpty()) {
+                String thumbUrl = it.thumb;
+                new Thread(() -> {
+                    Bitmap bmp = Net.image(thumbUrl);
+                    if (bmp != null) runOnUiThread(() -> thumb.setImageBitmap(bmp));
+                }).start();
+            } else {
+                thumb.setImageResource(R.drawable.ic_launcher);
+            }
+
+            LinearLayout texts = new LinearLayout(MainActivity.this);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            texts.setPadding(dp(12), 0, dp(6), 0);
+            TextView t = new TextView(MainActivity.this);
+            t.setText(it.title);
+            t.setTextColor(Color.WHITE);
+            t.setTextSize(15);
+            t.setMaxLines(2);
+            texts.addView(t);
+            TextView meta = new TextView(MainActivity.this);
+            StringBuilder sb = new StringBuilder();
+            sb.append(it.type.equals("image") ? "图片" : it.type.equals("folder") ? "文件夹" : it.type.equals("drive") || it.type.equals("server") ? "网盘" : "视频");
+            if (!it.author.isEmpty()) sb.append(" · 作者 ").append(it.author);
+            if (!it.source.isEmpty()) sb.append(" · ").append(it.source);
+            meta.setText(sb.toString());
+            meta.setTextColor(Color.parseColor("#999999"));
+            meta.setTextSize(12);
+            texts.addView(meta);
+            row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            Button heart = new Button(MainActivity.this);
+            heart.setText(store.isFav(it) ? "♥" : "♡");
+            heart.setTextColor(Color.parseColor("#FF5C8A"));
+            heart.setTextSize(20);
+            heart.setBackgroundColor(Color.TRANSPARENT);
+            heart.setOnClickListener(v -> {
+                boolean fav = store.toggleFav(it);
+                heart.setText(fav ? "♥" : "♡");
+                Toast.makeText(MainActivity.this, fav ? "已收藏到喜欢" : "已取消收藏", Toast.LENGTH_SHORT).show();
+                if (cat.equals("喜欢")) selectCat(cat, false);
+            });
+            row.addView(heart, new LinearLayout.LayoutParams(dp(52), dp(52)));
+            return row;
+        }
+    }
+}
