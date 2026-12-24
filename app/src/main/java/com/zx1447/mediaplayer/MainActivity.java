@@ -38,7 +38,26 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String[] CATS = {"视频", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片", "网盘", "代理", "喜欢", "历史"};
+    private static final String[] CATS = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片", "网盘", "代理", "喜欢", "历史"};
+    private static final long AUTO_REFRESH_MS = 14 * 60_000L; // 每14分钟自动更新
+    private final android.os.Handler autoHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable autoTask = new Runnable() {
+        @Override public void run() {
+            if (isAutoCat(cat)) refreshCurrent();
+            autoHandler.postDelayed(this, AUTO_REFRESH_MS);
+        }
+    };
+
+    private boolean isAutoCat(String c) {
+        return c.equals("iwara全部") || c.equals("HMV") || c.equals("写真")
+                || c.equals("Cosplay") || c.equals("真人") || c.equals("MMD图片");
+    }
+
+    private String lastUpdateText(String c) {
+        long ts = store.cacheTs(c);
+        if (ts <= 0) return "";
+        return "｜上次更新 " + new java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA).format(new java.util.Date(ts));
+    }
     private Store store;
     private String cat = "视频";
     private boolean newestFirst = true;
@@ -70,6 +89,7 @@ public class MainActivity extends Activity {
             }).start();
         }
         buildUi();
+        autoHandler.postDelayed(autoTask, AUTO_REFRESH_MS);
         if (!store.getBool("age_ok", false)) {
             new AlertDialog.Builder(this)
                     .setTitle("年龄确认")
@@ -212,13 +232,14 @@ public class MainActivity extends Activity {
             all = new ArrayList<>(custom);
             all.addAll(cached);
             long age = System.currentTimeMillis() - store.cacheTs(cat);
-            boolean autoCat = cat.equals("HMV") || cat.equals("写真") || cat.equals("Cosplay") || cat.equals("真人") || cat.equals("MMD图片");
-            if (cached.isEmpty() || (autoCat && age > 4 * 3600_000L)) {
-                status.setText("正在扫描 " + cat + " …");
+            boolean autoCat = isAutoCat(cat);
+            if (cached.isEmpty() || (autoCat && age > AUTO_REFRESH_MS)) {
+                status.setText("正在扫描 " + cat + " …" + lastUpdateText(cat));
                 applyFilter();
                 refreshCurrent();
             } else {
-                status.setText(cat + " " + all.size() + " 条（缓存，点刷新重扫" + (autoCat ? "，每4小时自动更新" : "") + "）");
+                status.setText(cat + " " + all.size() + " 条" + lastUpdateText(cat)
+                        + (autoCat ? "（每14分钟自动更新）" : "（点刷新重扫）"));
                 applyFilter();
             }
         }
@@ -242,7 +263,7 @@ public class MainActivity extends Activity {
                 List<Item> merged = new ArrayList<>(store.custom(cat));
                 merged.addAll(r.items.isEmpty() ? store.cache(cat) : r.items);
                 all = merged;
-                status.setText(cat + " " + all.size() + " 条｜" + r.status);
+                status.setText(cat + " " + all.size() + " 条" + lastUpdateText(cat) + "｜" + r.status);
                 applyFilter();
             });
         }).start();
@@ -531,6 +552,12 @@ public class MainActivity extends Activity {
             return;
         }
         super.onBackPressed();
+    }
+
+    @Override
+    protected void onDestroy() {
+        autoHandler.removeCallbacks(autoTask);
+        super.onDestroy();
     }
 
     @Override

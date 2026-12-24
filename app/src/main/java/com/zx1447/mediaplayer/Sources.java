@@ -39,8 +39,13 @@ public class Sources {
                     r.items.addAll(a.items); st.append(a.status);
                     break;
                 }
+                case "iwara全部": {
+                    Result a = iwaraVideos(keyword, cat, "iwara全部视频");
+                    r.items.addAll(a.items); st.append(a.status);
+                    break;
+                }
                 case "MMD": {
-                    Result a = iwaraVideos(keyword.isEmpty() ? "" : keyword, cat, "iwara");
+                    Result a = iwaraVideos(keyword.isEmpty() ? "MMD" : keyword, cat, "iwara·MMD筛选");
                     r.items.addAll(a.items); st.append(a.status);
                     break;
                 }
@@ -144,14 +149,18 @@ public class Sources {
     // ---------- iwara 视频 ----------
     public static Result iwaraVideos(String query, String cat, String label) {
         Result r = new Result();
+        int okPages = 0, lastCode = 0;
+        Set<String> seen = new HashSet<>();
+        for (int page = 0; page < 5; page++) {
         try {
-            String url = "https://www.iwara.tv/videos?sort=date" + (query.isEmpty() ? "" : "&query=" + enc(query));
+            String url = "https://www.iwara.tv/videos?sort=date&page=" + page + (query.isEmpty() ? "" : "&query=" + enc(query));
             Net.Resp resp = Net.get(url);
-            if (resp.code != 200) { r.status = label + ":✗" + resp.code; return r; }
+            lastCode = resp.code;
+            if (resp.code != 200) break;
+            okPages++;
             String html = resp.body;
             Matcher m = Pattern.compile("href=\"((?:https://www\\.iwara\\.tv)?/video/[A-Za-z0-9_-]+[^\"]*)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(html);
-            Set<String> seen = new HashSet<>();
-            while (m.find() && r.items.size() < 60) {
+            while (m.find() && r.items.size() < 300) {
                 String link = Net.unescape(m.group(1));
                 if (!link.startsWith("http")) link = "https://www.iwara.tv" + link;
                 if (!seen.add(link)) continue;
@@ -171,10 +180,14 @@ public class Sources {
                 if (im.find()) it.thumb = Net.unescape(im.group(1));
                 r.items.add(it);
             }
-            r.status = label + ":" + (r.items.isEmpty() ? "✗没解析到(可能需登录/挡抓取)" : "✓" + r.items.size());
         } catch (Exception e) {
-            r.status = label + ":✗" + e.getMessage();
+            lastCode = -1;
+            break;
         }
+        }
+        r.status = label + ":" + (r.items.isEmpty()
+                ? "✗" + lastCode + "没解析到(可能需登录/挡抓取，开代理试试)"
+                : "✓" + r.items.size() + "个/" + okPages + "页");
         return r;
     }
 
