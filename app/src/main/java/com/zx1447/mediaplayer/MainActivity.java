@@ -301,6 +301,7 @@ public class MainActivity extends Activity {
             showProxy();
         } else {
             List<Item> cached = store.cache(cat);
+            if (Sources.isImageCat(cat)) cached.removeIf(Sources::isConventionItem);
             List<Item> custom = store.custom(cat);
             all = new ArrayList<>(custom);
             all.addAll(cached);
@@ -336,7 +337,9 @@ public class MainActivity extends Activity {
                 if (!fetchCat.equals(cat)) return;
                 if (!r.items.isEmpty()) store.putCache(cat, r.items);
                 List<Item> merged = new ArrayList<>(store.custom(cat));
-                merged.addAll(r.items.isEmpty() ? store.cache(cat) : r.items);
+                List<Item> showItems = r.items.isEmpty() ? store.cache(cat) : r.items;
+                if (Sources.isImageCat(cat)) showItems.removeIf(Sources::isConventionItem);
+                merged.addAll(showItems);
                 all = merged;
                 status.setText(cat + " " + all.size() + " 条" + lastUpdateText(cat) + "｜" + r.status);
                 applyFilter();

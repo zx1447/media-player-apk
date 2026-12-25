@@ -63,6 +63,26 @@ public class Sources {
         items.removeIf(it -> it.url.isEmpty() || !seen.add(it.url));
     }
 
+    // 私房写真过滤：排除漫展/展会/现场/舞台/路人合影
+    private static final String[] CONVENTION_WORDS = {
+        "漫展", "展会", "现场", "舞台", "路人", "合影", "街拍", "展台", "会展",
+        "convention", "comiket", "comic-con", "comic con", "expo", "festival",
+        "parade", "cosplay_event", "anime_expo", "otakon", "katsucon", "dragon_con",
+        "made in asia", "brussels comic", "taipei expo", "event_photo"
+    };
+    public static boolean isConventionText(String t) {
+        if (t == null) return false;
+        String low = t.toLowerCase();
+        for (String w : CONVENTION_WORDS) if (low.contains(w)) return true;
+        return false;
+    }
+    public static boolean isConventionItem(Item it) {
+        return isConventionText(it.title) || isConventionText(it.source) || isConventionText(it.url);
+    }
+    public static boolean isImageCat(String cat) {
+        return cat.equals("写真") || cat.equals("Cosplay") || cat.equals("真人");
+    }
+
     public static Result fetch(String cat, String keyword) {
         Result r = new Result();
         StringBuilder st = new StringBuilder();
@@ -104,45 +124,45 @@ public class Sources {
                 }
                 case "Cosplay": {
                     // 大尺度真人 cosplay 多渠道
-                    Result a = realbooru(keyword.isEmpty() ? "cosplay" : "cosplay " + keyword, cat, "Realbooru·真人");
+                    Result a = realbooru(keyword.isEmpty() ? "cosplay photoshoot -convention" : "cosplay photoshoot " + keyword, cat, "Realbooru·私房");
                     r.items.addAll(a.items); st.append(a.status).append("  ");
-                    Result b = sankaku("https://sankakuapi.com/posts", keyword.isEmpty() ? "cosplay rating:e" : "cosplay " + keyword, cat, "Sankaku");
+                    Result b = sankaku("https://sankakuapi.com/posts", keyword.isEmpty() ? "cosplay gravure -convention" : "cosplay " + keyword, cat, "Sankaku·私房");
                     r.items.addAll(b.items); st.append(b.status).append("  ");
-                    Result c = sankaku("https://idol.sankakuapi.com/posts", keyword.isEmpty() ? "cosplay" : "cosplay " + keyword, cat, "IdolComplex·真人");
+                    Result c = sankaku("https://idol.sankakuapi.com/posts", keyword.isEmpty() ? "cosplay gravure -convention" : "cosplay " + keyword, cat, "IdolComplex·私房");
                     r.items.addAll(c.items); st.append(c.status).append("  ");
                     Result d = htmlImages("https://hentai-cosplay.com/", cat, "HentaiCosplay图集");
                     r.items.addAll(d.items); st.append(d.status).append("  ");
-                    Result e = htmlImages("https://www.meitulu.com/", cat, "中文写真站·每日上新");
+                    Result e = htmlImages("https://www.meitulu.com/", cat, "中文私房写真站·每日上新");
                     r.items.addAll(e.items); st.append(e.status).append("  ");
-                    Result f = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋");
+                    Result f = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋·私房");
                     r.items.addAll(f.items); st.append(f.status).append("  ");
-                    Result g = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园");
+                    Result g = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园·私房");
                     r.items.addAll(g.items); st.append(g.status);
                     break;
                 }
                 case "写真": {
-                    Result a = sankaku("https://idol.sankakuapi.com/posts", keyword, cat, "IdolComplex·真人写真");
+                    Result a = sankaku("https://idol.sankakuapi.com/posts", keyword.isEmpty() ? "gravure photoshoot -convention" : keyword, cat, "IdolComplex·私房写真");
                     r.items.addAll(a.items); st.append(a.status).append("  ");
-                    Result b = realbooru(keyword.isEmpty() ? "bikini" : keyword, cat, "Realbooru·真人");
+                    Result b = realbooru(keyword.isEmpty() ? "photoshoot indoors -convention" : keyword, cat, "Realbooru·私房");
                     r.items.addAll(b.items); st.append(b.status).append("  ");
-                    Result c = htmlImages("https://www.meitulu.com/", cat, "中文写真站·每日上新");
+                    Result c = htmlImages("https://www.meitulu.com/", cat, "中文私房写真站·每日上新");
                     r.items.addAll(c.items); st.append(c.status).append("  ");
                     Result d = htmlImages("https://cosplayjav.pl/", cat, "CosplayJav图集");
                     r.items.addAll(d.items); st.append(d.status).append("  ");
-                    Result e2 = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋");
+                    Result e2 = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋·私房");
                     r.items.addAll(e2.items); st.append(e2.status).append("  ");
-                    Result f2 = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园");
+                    Result f2 = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园·私房");
                     r.items.addAll(f2.items); st.append(f2.status);
                     break;
                 }
                 case "真人": {
-                    Result a = realbooru(keyword, cat, "Realbooru·真人");
+                    Result a = realbooru(keyword.isEmpty() ? "photoshoot indoors -convention" : keyword, cat, "Realbooru·私房");
                     r.items.addAll(a.items); st.append(a.status).append("  ");
-                    Result b = sankaku("https://idol.sankakuapi.com/posts", keyword, cat, "IdolComplex·真人");
+                    Result b = sankaku("https://idol.sankakuapi.com/posts", keyword.isEmpty() ? "gravure -convention" : keyword, cat, "IdolComplex·私房");
                     r.items.addAll(b.items); st.append(b.status).append("  ");
-                    Result c2 = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园");
+                    Result c2 = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园·私房");
                     r.items.addAll(c2.items); st.append(c2.status).append("  ");
-                    Result d2 = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋");
+                    Result d2 = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋·私房");
                     r.items.addAll(d2.items); st.append(d2.status);
                     break;
                 }
@@ -151,6 +171,11 @@ public class Sources {
             }
         } catch (Exception e) {
             st.append("抓取异常:").append(e.getMessage());
+        }
+        if (isImageCat(cat)) {
+            int before = r.items.size();
+            r.items.removeIf(Sources::isConventionItem);
+            if (before > r.items.size()) st.append("  私房过滤:去掉漫展/现场").append(before - r.items.size()).append("条");
         }
         dedupe(r.items);
         // 无时间戳的按抓取顺序排（越靠前越新）
@@ -371,16 +396,17 @@ public class Sources {
                 JSONArray tg = o.optJSONArray("tags");
                 if (tg != null && tg.length() > 0) {
                     StringBuilder sb = new StringBuilder();
-                    for (int j = 0; j < Math.min(4, tg.length()); j++) {
+                    for (int j = 0; j < tg.length(); j++) {
                         JSONObject t = tg.optJSONObject(j);
                         if (t != null) sb.append(t.optString("name_en")).append(' ');
                     }
-                    if (sb.length() > 0) it.title = sb.toString().trim();
+                    if (sb.length() > 0) { String all = sb.toString().trim(); it.title = all.length() > 90 ? all.substring(0, 90) : all; }
                 }
+                if (isConventionText(it.title) || isConventionText(file)) { noUrl++; continue; }
                 r.items.add(it);
             }
             r.status = label + ":" + (r.items.isEmpty()
-                    ? "✗" + (noUrl > 0 ? "直链需登录(" + noUrl + "条)" : "无结果")
+                    ? "✗" + (noUrl > 0 ? "直链需登录/已过滤(" + noUrl + "条)" : "无结果")
                     : "✓" + r.items.size() + (noUrl > 0 ? "(另" + noUrl + "条需登录)" : ""));
         } catch (Exception e) {
             r.status = label + ":✗" + e.getMessage();
@@ -427,8 +453,14 @@ public class Sources {
                 else if (!u.startsWith("http")) continue;
                 String low = u.toLowerCase();
                 if (low.contains("logo") || low.contains("avatar") || low.contains("icon") || low.contains("banner")) continue;
+                if (isConventionText(u)) continue;
+                String ctx = resp.body.substring(Math.max(0, m.start() - 400), Math.min(resp.body.length(), m.end() + 400));
+                Matcher tm = Pattern.compile("(?:alt|title)=\"([^\"]{2,80})\"").matcher(ctx);
+                String title = label;
+                if (tm.find()) title = Net.unescape(tm.group(1)).trim();
+                if (isConventionText(title)) continue;
                 if (!seen.add(u)) continue;
-                r.items.add(new Item(label, u, u, label, "image", cat, 0));
+                r.items.add(new Item(title.isEmpty() ? label : title, u, u, label, "image", cat, 0));
             }
             r.status = label + ":" + (r.items.isEmpty() ? "✗没解析到" : "✓" + r.items.size());
         } catch (Exception e) {
