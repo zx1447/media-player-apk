@@ -471,6 +471,7 @@ public class MainActivity extends Activity {
         all = new ArrayList<>();
         long now = System.currentTimeMillis();
         all.add(new Item("谷歌网盘 Google Drive", "", "", "点按钮连接", "drive", cat, now));
+        all.add(new Item("微软 OneDrive", "", "", "点按钮授权连接", "drive", cat, now));
         all.add(new Item("移动云盘", "", "", "点按钮连接", "drive", cat, now - 1));
         all.add(new Item("PikPak", "", "", "点按钮连接", "drive", cat, now - 2));
         JSONArray servers = store.webdavServers();
@@ -492,6 +493,16 @@ public class MainActivity extends Activity {
     private void driveDialog(Item it) {
         if (it.extra.equals("add_webdav")) { webdavForm(""); return; }
         String msg;
+        if (it.title.contains("OneDrive")) {
+            new AlertDialog.Builder(this)
+                    .setTitle("微软 OneDrive")
+                    .setMessage("点「去微软授权」会打开微软官方登录页授权。\n\n说明：微软要求应用在 Azure 注册后才能拿到授权令牌直接读文件，本应用还没注册 Azure 应用，所以授权后暂时不能直接在本应用里列文件；先用 WebDAV 中转把 OneDrive 转成 WebDAV 地址填进来，就能浏览播放。不填任何配置的一键直连等 Azure 注册好再开通，界面不会假装已连通。")
+                    .setPositiveButton("去微软授权", (d, w) -> openUrl("https://onedrive.live.com/login/"))
+                    .setNeutralButton("添加 WebDAV", (d, w) -> webdavForm(""))
+                    .setNegativeButton("知道了", null)
+                    .show();
+            return;
+        }
         if (it.title.contains("谷歌")) {
             msg = "谷歌网盘没有给这类应用开放一键授权登录。\n\n可用办法：用支持 WebDAV 的中转服务把谷歌网盘转成 WebDAV 地址，再点「＋ 添加 WebDAV 网盘」填进去，就能在本应用里浏览播放。";
         } else if (it.title.contains("移动")) {
