@@ -26,7 +26,7 @@ public class Net {
     private static final String[] FOREIGN = {
             "iwara.tv", "fileditch", "realbooru.com", "sankaku", "konachan.com",
             "hentai-cosplay.com", "cosplayjav.pl", "danbooru", "gelbooru", "yande.re",
-            "91dongman", "github.com", "githubusercontent.com"
+            "91dongman", "hanime1.me", "github.com", "githubusercontent.com"
     };
 
     public static boolean proxyApplies(String host) {

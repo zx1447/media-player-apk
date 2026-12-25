@@ -170,6 +170,9 @@ public class MainActivity extends Activity {
         Button add = smallBtn("＋直链");
         add.setOnClickListener(v -> addLinkDialog());
         searchRow.addView(add);
+        Button tags = smallBtn("标签");
+        tags.setOnClickListener(v -> tagDialog());
+        searchRow.addView(tags);
         Button scanAll = smallBtn("一键扫描更新");
         scanAll.setBackgroundColor(Color.parseColor("#8E6BC8"));
         scanAll.setOnClickListener(v -> scanAllCategories());
@@ -271,6 +274,17 @@ public class MainActivity extends Activity {
                 applyFilter();
             });
         }).start();
+    }
+
+    private void tagDialog() {
+        String[] tags = {"全部", "里番", "无码", "中文字幕", "巨乳", "NTR", "纯爱", "催眠", "人妻", "女教师", "妹妹", "JK", "触手", "异世界", "MMD", "HMV", "Cosplay", "写真", "真人"};
+        new AlertDialog.Builder(this)
+                .setTitle("选择标签筛选（hanime1/iwara 等按标签扫）")
+                .setItems(tags, (d, w) -> {
+                    search.setText(tags[w].equals("全部") ? "" : tags[w]);
+                    refreshCurrent();
+                })
+                .show();
     }
 
     private boolean scanningAll = false;

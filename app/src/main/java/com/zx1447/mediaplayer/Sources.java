@@ -36,7 +36,9 @@ public class Sources {
             switch (cat) {
                 case "视频": {
                     Result a = fileditch("https://fileditchalbums.st/sexha6jma8", cat);
-                    r.items.addAll(a.items); st.append(a.status);
+                    r.items.addAll(a.items); st.append(a.status).append("  ");
+                    Result b = hanime(keyword, cat);
+                    r.items.addAll(b.items); st.append(b.status);
                     break;
                 }
                 case "iwara全部": {
@@ -60,7 +62,9 @@ public class Sources {
                     Result a = iwaraVideos(keyword.isEmpty() ? "里番" : keyword, cat, "iwara·里番");
                     r.items.addAll(a.items); st.append(a.status).append("  ");
                     Result b = chineseHmv(cat, keyword);
-                    r.items.addAll(b.items); st.append(b.status);
+                    r.items.addAll(b.items); st.append(b.status).append("  ");
+                    Result c = hanime(keyword, cat);
+                    r.items.addAll(c.items); st.append(c.status);
                     break;
                 }
                 case "Cosplay": {
@@ -221,6 +225,41 @@ public class Sources {
             r.status = "iwara图片:" + (r.items.isEmpty() ? "✗没解析到" : "✓" + r.items.size());
         } catch (Exception e) {
             r.status = "iwara图片:✗" + e.getMessage();
+        }
+        return r;
+    }
+
+    // ---------- hanime1 里番（本地走代理抓取，标签=关键词筛选） ----------
+    public static Result hanime(String keyword, String cat) {
+        Result r = new Result();
+        try {
+            String url = keyword.isEmpty()
+                    ? "https://hanime1.me/"
+                    : "https://hanime1.me/search?query=" + enc(keyword);
+            Net.Resp resp = Net.get(url);
+            if (resp.code != 200) { r.status = "hanime1:✗" + resp.code + "(开代理试试)"; return r; }
+            String html = resp.body;
+            Matcher m = Pattern.compile("href=\"((?:https://hanime1\\.me)?/watch\\?v=[^\"]+)\"[^>]*>(.*?)</a>", Pattern.DOTALL).matcher(html);
+            Set<String> seen = new HashSet<>();
+            while (m.find() && r.items.size() < 80) {
+                String link = Net.unescape(m.group(1));
+                if (!link.startsWith("http")) link = "https://hanime1.me" + link;
+                if (!seen.add(link)) continue;
+                String inner = m.group(2);
+                String title = Net.stripTags(inner);
+                Matcher tm = Pattern.compile("title=\"([^\"]+)\"").matcher(inner);
+                if (tm.find()) title = Net.unescape(tm.group(1));
+                if (title.isEmpty() || title.length() < 2) continue;
+                Item it = new Item(title, link, "", "hanime1·里番", "page", cat, 0);
+                int from = Math.max(0, m.start() - 1200);
+                int to = Math.min(html.length(), m.end() + 1200);
+                Matcher im = Pattern.compile("(?:src|data-src)=\"(https?://[^\"]+\\.(?:jpg|png|webp)[^\"]*)\"").matcher(html.substring(from, to));
+                if (im.find()) it.thumb = Net.unescape(im.group(1));
+                r.items.add(it);
+            }
+            r.status = "hanime1:" + (r.items.isEmpty() ? "✗没解析到(可能需代理/登录)" : "✓" + r.items.size());
+        } catch (Exception e) {
+            r.status = "hanime1:✗" + e.getMessage();
         }
         return r;
     }
