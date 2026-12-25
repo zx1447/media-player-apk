@@ -31,7 +31,7 @@ public class Sources {
         int to = Math.min(html.length(), center + 3000);
         String chunk = html.substring(from, to);
         String best = ""; int bestDist = Integer.MAX_VALUE;
-        Matcher m = Pattern.compile("(?:poster|src|data-src|data-original|data-lazy-src)=\"([^\"]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"]*)?)\"", Pattern.CASE_INSENSITIVE).matcher(chunk);
+        Matcher m = Pattern.compile("(?:poster|src|data-src|data-original|data-lazy-src)=\"([^\"]+\.(?:jpg|jpeg|png|webp)(?:\\?[^\"]*)?)\"", Pattern.CASE_INSENSITIVE).matcher(chunk);
         while (m.find()) {
             String u = Net.unescape(m.group(1));
             String low = u.toLowerCase();
@@ -113,7 +113,11 @@ public class Sources {
                     Result d = htmlImages("https://hentai-cosplay.com/", cat, "HentaiCosplay图集");
                     r.items.addAll(d.items); st.append(d.status).append("  ");
                     Result e = htmlImages("https://www.meitulu.com/", cat, "中文写真站·每日上新");
-                    r.items.addAll(e.items); st.append(e.status);
+                    r.items.addAll(e.items); st.append(e.status).append("  ");
+                    Result f = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋");
+                    r.items.addAll(f.items); st.append(f.status).append("  ");
+                    Result g = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园");
+                    r.items.addAll(g.items); st.append(g.status);
                     break;
                 }
                 case "写真": {
@@ -124,14 +128,22 @@ public class Sources {
                     Result c = htmlImages("https://www.meitulu.com/", cat, "中文写真站·每日上新");
                     r.items.addAll(c.items); st.append(c.status).append("  ");
                     Result d = htmlImages("https://cosplayjav.pl/", cat, "CosplayJav图集");
-                    r.items.addAll(d.items); st.append(d.status);
+                    r.items.addAll(d.items); st.append(d.status).append("  ");
+                    Result e2 = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋");
+                    r.items.addAll(e2.items); st.append(e2.status).append("  ");
+                    Result f2 = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园");
+                    r.items.addAll(f2.items); st.append(f2.status);
                     break;
                 }
                 case "真人": {
                     Result a = realbooru(keyword, cat, "Realbooru·真人");
                     r.items.addAll(a.items); st.append(a.status).append("  ");
                     Result b = sankaku("https://idol.sankakuapi.com/posts", keyword, cat, "IdolComplex·真人");
-                    r.items.addAll(b.items); st.append(b.status);
+                    r.items.addAll(b.items); st.append(b.status).append("  ");
+                    Result c2 = htmlImages("https://www.ricovill.com/", cat, "绘铃乐园");
+                    r.items.addAll(c2.items); st.append(c2.status).append("  ");
+                    Result d2 = htmlImages("https://www.e3sag.com/", cat, "LoLo星写真屋");
+                    r.items.addAll(d2.items); st.append(d2.status);
                     break;
                 }
                 default:
@@ -405,10 +417,14 @@ public class Sources {
         try {
             Net.Resp resp = Net.get(siteUrl);
             if (resp.code != 200) { r.status = label + ":✗" + resp.code; return r; }
-            Matcher m = Pattern.compile("(?:src|data-src|data-original)=\"(https?://[^\"]+\\.(?:jpg|jpeg|png|webp)[^\"]*)\"").matcher(resp.body);
+            Matcher m = Pattern.compile("(?:src|data-src|data-original|data-lazy-src)=\"([^\"]+\\.(?:jpg|jpeg|png|webp)[^\"]*)\"", Pattern.CASE_INSENSITIVE).matcher(resp.body);
             Set<String> seen = new HashSet<>();
-            while (m.find() && r.items.size() < 40) {
+            String origin = siteUrl.replaceAll("(https?://[^/]+).*", "$1");
+            while (m.find() && r.items.size() < 60) {
                 String u = Net.unescape(m.group(1));
+                if (u.startsWith("//")) u = "https:" + u;
+                else if (u.startsWith("/")) u = origin + u;
+                else if (!u.startsWith("http")) continue;
                 String low = u.toLowerCase();
                 if (low.contains("logo") || low.contains("avatar") || low.contains("icon") || low.contains("banner")) continue;
                 if (!seen.add(u)) continue;

@@ -68,6 +68,9 @@ public class MainActivity extends Activity {
     private EditText search;
     private Button sortBtn;
     private LinearLayout tabs;
+    private LinearLayout subTabs;
+    private LinearLayout bottomNav;
+    private String group = "视频";
     // 网盘浏览状态
     private String davUrl = null;
     private String davAuth = "";
@@ -127,24 +130,10 @@ public class MainActivity extends Activity {
         header.addView(title);
         root.addView(header);
 
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
-        tabs.setPadding(dp(8), dp(6), dp(8), dp(6));
-        for (String c : CATS) {
-            Button b = new Button(this);
-            b.setText(c);
-            b.setTag(c);
-            b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
-            b.setTextSize(15); b.setPadding(dp(14), dp(8), dp(14), dp(8));
-            b.setOnClickListener(v -> selectCat(c, false));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-            lp.setMargins(dp(3), 0, dp(3), 0);
-            tabs.addView(b, lp);
-        }
-        hsv.addView(tabs);
-        root.addView(hsv);
+        subTabs = new LinearLayout(this);
+        subTabs.setOrientation(LinearLayout.HORIZONTAL);
+        subTabs.setPadding(dp(8), dp(4), dp(8), dp(2));
+        root.addView(subTabs);
 
         LinearLayout searchRow = new LinearLayout(this);
         searchRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -206,7 +195,33 @@ public class MainActivity extends Activity {
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, pos, id) -> onItemClick(shown.get(pos)));
         list.setOnItemLongClickListener((parent, view, pos, id) -> { onItemLongClick(shown.get(pos)); return true; });
+        TextView empty = new TextView(this);
+        empty.setText("本区暂无内容\n点「刷新」或「一键扫描」抓取\n状态栏会报每个来源通不通");
+        empty.setTextColor(Color.parseColor("#888888"));
+        empty.setTextSize(16);
+        empty.setGravity(Gravity.CENTER);
+        empty.setPadding(dp(24), dp(60), dp(24), dp(24));
+        root.addView(empty, new LinearLayout.LayoutParams(-1, 0, 1f));
+        list.setEmptyView(empty);
         root.addView(list, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        bottomNav = new LinearLayout(this);
+        bottomNav.setOrientation(LinearLayout.HORIZONTAL);
+        bottomNav.setBackgroundColor(Color.parseColor("#111111"));
+        bottomNav.setPadding(dp(6), dp(6), dp(6), dp(10));
+        String[] groups = {"视频", "图片", "网盘", "下载", "我的"};
+        for (String g : groups) {
+            Button b = new Button(this);
+            b.setText(g);
+            b.setTag(g);
+            b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
+            b.setTextSize(16); b.setPadding(dp(2), dp(10), dp(2), dp(10));
+            b.setOnClickListener(v -> selectGroup(g));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(52), 1f);
+            lp.setMargins(dp(3), 0, dp(3), 0);
+            bottomNav.addView(b, lp);
+        }
+        root.addView(bottomNav);
         setContentView(root);
     }
 
@@ -221,12 +236,56 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private String[] subsOf(String g) {
+        switch (g) {
+            case "视频": return new String[]{"视频", "iwara全部", "HMV", "里番", "MMD"};
+            case "图片": return new String[]{"写真", "Cosplay", "真人"};
+            case "我的": return new String[]{"喜欢", "历史", "代理"};
+            default: return new String[0];
+        }
+    }
+
+    private String groupOf(String c) {
+        for (String s : subsOf("视频")) if (s.equals(c)) return "视频";
+        for (String s : subsOf("图片")) if (s.equals(c)) return "图片";
+        for (String s : subsOf("我的")) if (s.equals(c)) return "我的";
+        return c; // 网盘 / 下载
+    }
+
+    private void selectGroup(String g) {
+        group = g;
+        String[] subs = subsOf(g);
+        selectCat(subs.length > 0 ? subs[0] : g, false);
+    }
+
     private void paintTabs() {
-        for (int i = 0; i < tabs.getChildCount(); i++) {
-            Button b = (Button) tabs.getChildAt(i);
-            boolean on = cat.equals(b.getTag());
-            b.setBackgroundColor(Color.parseColor(on ? "#8E6BC8" : "#222222"));
-            b.setTextColor(Color.WHITE);
+        group = groupOf(cat);
+        if (bottomNav != null) {
+            for (int i = 0; i < bottomNav.getChildCount(); i++) {
+                Button b = (Button) bottomNav.getChildAt(i);
+                boolean on = group.equals(b.getTag());
+                b.setBackgroundColor(Color.parseColor(on ? "#8E6BC8" : "#222222"));
+                b.setTextColor(Color.WHITE);
+            }
+        }
+        if (subTabs != null) {
+            subTabs.removeAllViews();
+            String[] subs = subsOf(group);
+            subTabs.setVisibility(subs.length > 0 ? View.VISIBLE : View.GONE);
+            for (String c : subs) {
+                Button b = new Button(this);
+                b.setText(c);
+                b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
+                b.setTextSize(14); b.setPadding(dp(2), dp(8), dp(2), dp(8));
+                b.setSingleLine(true);
+                boolean on = cat.equals(c);
+                b.setBackgroundColor(Color.parseColor(on ? "#8E6BC8" : "#222222"));
+                b.setTextColor(Color.WHITE);
+                b.setOnClickListener(v -> selectCat(c, false));
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+                lp.setMargins(dp(3), 0, dp(3), 0);
+                subTabs.addView(b, lp);
+            }
         }
     }
 
@@ -956,6 +1015,7 @@ public class MainActivity extends Activity {
             heart.setTextColor(Color.parseColor("#FF5C8A"));
             heart.setTextSize(20);
             heart.setBackgroundColor(Color.TRANSPARENT);
+            heart.setFocusable(false);
             heart.setOnClickListener(v -> {
                 boolean fav = store.toggleFav(it);
                 heart.setText(fav ? "♥" : "♡");

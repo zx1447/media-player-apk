@@ -71,6 +71,9 @@ public class PlayerActivity extends Activity {
                 getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                         ? ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                         : ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
+        Button retry = btn("重试");
+        retry.setOnClickListener(v -> { retriedRelay = false; prepared = false; startPlayback(status); });
+        bar.addView(retry);
         Button browser = btn("原站打开");
         browser.setOnClickListener(v -> {
             try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(item.url))); }
@@ -115,7 +118,13 @@ public class PlayerActivity extends Activity {
                         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(item.url))); }
                         catch (Exception e) { Toast.makeText(this, "打不开原站", Toast.LENGTH_SHORT).show(); }
                     })
-                    .setNeutralButton("重试", (d, w) -> { retriedRelay = false; startPlayback(status); })
+                    .setNeutralButton("复制日志", (d, w) -> {
+                        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                        String log = reason + "\n标题：" + Uri.decode(item.title) + "\n链接：" + item.url
+                                + "\n探活HTTP：" + probeCode + "\n内置代理：" + (Net.proxyEnabled ? "开" : "关（走系统网络/VPN）");
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("播放日志", log));
+                        Toast.makeText(this, "日志已复制", Toast.LENGTH_SHORT).show();
+                    })
                     .setNegativeButton("返回", (d, w) -> finish())
                     .show();
             return true;

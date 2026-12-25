@@ -30,7 +30,7 @@ public class Net {
     };
 
     public static boolean proxyApplies(String host) {
-        if (!proxyEnabled || host == null) return false;
+        if (!proxyEnabled || host == null || !ProxyCore.isRunning()) return false; // 没填订阅/核心没跑 -> 走系统网络（含系统VPN）
         if (!proxyOnlyForeign) return true;
         String h = host.toLowerCase();
         for (String f : FOREIGN) if (h.contains(f)) return true;
