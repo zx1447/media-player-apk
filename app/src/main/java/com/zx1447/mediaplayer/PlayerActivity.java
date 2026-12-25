@@ -116,6 +116,14 @@ public class PlayerActivity extends Activity {
 
     private void startPlayback(TextView status) {
         String url = item.url;
+        if (url.startsWith("/") || url.startsWith("file://")) {
+            // 下载区本地文件，离线直接播
+            status.setText("本地文件播放中…");
+            video.setVideoURI(Uri.parse(url.startsWith("/") ? "file://" + url : url));
+            video.requestFocus();
+            video.start();
+            return;
+        }
         boolean direct = url.contains(".mp4") || url.contains(".m3u8") || url.contains(".mkv") || url.contains(".webm");
         if (direct) {
             play(url);

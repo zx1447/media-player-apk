@@ -85,6 +85,20 @@ public class Store {
         putItems("custom_" + it.category, c);
     }
 
+    // 下载区（本地文件）
+    public List<Item> downloads() { return getItems("downloads"); }
+    public void addDownload(Item it) {
+        List<Item> d = downloads();
+        for (int i = 0; i < d.size(); i++) if (d.get(i).url.equals(it.url)) { d.remove(i); break; }
+        d.add(0, it.copy());
+        putItems("downloads", d);
+    }
+    public void removeDownload(String path) {
+        List<Item> d = downloads();
+        for (int i = d.size() - 1; i >= 0; i--) if (d.get(i).url.equals(path)) d.remove(i);
+        putItems("downloads", d);
+    }
+
     // WebDAV 服务器：[{name,url,user,pass}]
     public JSONArray webdavServers() {
         try { return new JSONArray(sp.getString("webdav", "[]")); }

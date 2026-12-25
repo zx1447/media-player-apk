@@ -37,7 +37,7 @@ public class Net {
         return false;
     }
 
-    private static HttpURLConnection open(String url) throws Exception {
+    public static HttpURLConnection open(String url) throws Exception {
         URL u = new URL(url);
         if (proxyApplies(u.getHost())) {
             Proxy p = new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", ProxyCore.SOCKS_PORT));
@@ -93,6 +93,20 @@ public class Net {
 
     public static Bitmap image(String url) {
         if (url == null || url.isEmpty()) return null;
+        if (url.startsWith("/") || url.startsWith("file://")) {
+            // 下载区本地图片
+            String path = url.startsWith("file://") ? url.substring(7) : url;
+            try {
+                BitmapFactory.Options o = new BitmapFactory.Options();
+                o.inJustDecodeBounds = true;
+                BitmapFactory.decodeFile(path, o);
+                int sample = 1;
+                while (o.outWidth / sample > 1440 || o.outHeight / sample > 1440) sample *= 2;
+                BitmapFactory.Options o2 = new BitmapFactory.Options();
+                o2.inSampleSize = sample;
+                return BitmapFactory.decodeFile(path, o2);
+            } catch (Exception e) { return null; }
+        }
         synchronized (IMG_CACHE) {
             Bitmap b = IMG_CACHE.get(url);
             if (b != null) return b;

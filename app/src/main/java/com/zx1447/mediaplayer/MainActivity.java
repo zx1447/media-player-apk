@@ -38,7 +38,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String[] CATS = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片", "网盘", "代理", "喜欢", "历史"};
+    private static final String[] CATS = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片", "下载", "网盘", "代理", "喜欢", "历史"};
     private static final long AUTO_REFRESH_MS = 14 * 60_000L; // 每14分钟自动更新
     private final android.os.Handler autoHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable autoTask = new Runnable() {
@@ -88,6 +88,9 @@ public class MainActivity extends Activity {
                 else Net.proxyEnabled = false;
             }).start();
         }
+        Downloads.onUpdate = () -> runOnUiThread(() -> {
+            if (cat.equals("下载")) showDownloads(false);
+        });
         buildUi();
         autoHandler.postDelayed(autoTask, AUTO_REFRESH_MS);
         if (!store.getBool("age_ok", false)) {
@@ -170,6 +173,9 @@ public class MainActivity extends Activity {
         Button add = smallBtn("＋直链");
         add.setOnClickListener(v -> addLinkDialog());
         searchRow.addView(add);
+        Button dl = smallBtn("⬇下载");
+        dl.setOnClickListener(v -> downloadDialog());
+        searchRow.addView(dl);
         Button tags = smallBtn("标签");
         tags.setOnClickListener(v -> tagDialog());
         searchRow.addView(tags);
@@ -229,6 +235,8 @@ public class MainActivity extends Activity {
             all = store.history();
             status.setText("历史记录 " + all.size() + " 条（长按可清空）");
             applyFilter();
+        } else if (cat.equals("下载")) {
+            showDownloads(true);
         } else if (cat.equals("网盘")) {
             showDrives();
         } else if (cat.equals("代理")) {
@@ -254,6 +262,7 @@ public class MainActivity extends Activity {
 
     private void refreshCurrent() {
         if (cat.equals("喜欢") || cat.equals("历史")) { selectCat(cat, false); return; }
+        if (cat.equals("下载")) { showDownloads(true); return; }
         if (cat.equals("网盘")) {
             if (davUrl != null) browseDav(davUrl); else showDrives();
             return;
@@ -406,6 +415,9 @@ public class MainActivity extends Activity {
             return;
         }
         List<String> opts = new ArrayList<>();
+        if (it.type.equals("downloading")) opts.add("取消下载");
+        if (cat.equals("下载") && (it.url.startsWith("/") || it.url.startsWith("file://"))) opts.add("删除这个文件");
+        if ((it.type.equals("video") || it.type.equals("image")) && it.url.startsWith("http")) opts.add("下载到下载区");
         opts.add(store.isFav(it) ? "取消收藏" : "收藏");
         if (!it.authorUrl.isEmpty()) opts.add("作者主页：" + it.author);
         opts.add("原站打开");
@@ -414,7 +426,18 @@ public class MainActivity extends Activity {
                 .setTitle(it.title)
                 .setItems(opts.toArray(new String[0]), (d, w) -> {
                     String o = opts.get(w);
-                    if (o.contains("收藏")) { store.toggleFav(it); adapter.notifyDataSetChanged(); }
+                    if (o.equals("取消下载")) {
+                        for (Downloads.Task t : Downloads.TASKS) if (t.url.equals(it.extra)) t.cancelled = true;
+                        Toast.makeText(this, "正在取消…", Toast.LENGTH_SHORT).show();
+                    }
+                    else if (o.equals("删除这个文件")) {
+                        new java.io.File(it.url.replace("file://", "")).delete();
+                        store.removeDownload(it.url);
+                        showDownloads(true);
+                        Toast.makeText(this, "已删除", Toast.LENGTH_SHORT).show();
+                    }
+                    else if (o.equals("下载到下载区")) startDownload(it.url, it.title, it.extra.startsWith("Basic ") ? it.extra : "");
+                    else if (o.contains("收藏")) { store.toggleFav(it); adapter.notifyDataSetChanged(); }
                     else if (o.startsWith("作者主页")) openUrl(it.authorUrl);
                     else if (o.equals("原站打开")) openUrl(it.url);
                     else if (o.equals("删除这个网盘")) {
@@ -428,6 +451,65 @@ public class MainActivity extends Activity {
     private void openUrl(String url) {
         try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
         catch (Exception e) { Toast.makeText(this, "打不开链接", Toast.LENGTH_SHORT).show(); }
+    }
+
+    // ---------- 下载区 ----------
+    private void showDownloads(boolean announce) {
+        all = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        Item add = new Item("＋ 粘贴直链下载", "", "", "粘贴视频/图片直链，自动下载到这里", "drive", cat, now + 1000);
+        add.extra = "add_download";
+        all.add(add);
+        int idx = 0;
+        for (Downloads.Task t : Downloads.active()) {
+            Item it = new Item(t.name, t.path.isEmpty() ? t.url : t.path,
+                    t.type.equals("image") ? t.url : "", t.progressText(), "downloading", cat, now - idx++);
+            it.extra = t.url;
+            all.add(it);
+        }
+        List<Item> done = store.downloads();
+        // 清掉文件已被删的记录
+        List<Item> alive = new ArrayList<>();
+        for (Item it : done) {
+            if (new java.io.File(it.url.replace("file://", "")).exists()) alive.add(it);
+            else store.removeDownload(it.url);
+        }
+        all.addAll(alive);
+        int active = Downloads.active().size();
+        status.setText("下载区：" + alive.size() + " 个已下载（离线可播/看图，长按删除）"
+                + (active > 0 ? "｜" + active + " 个下载中" : "")
+                + "｜文件存手机本地，走代理设置");
+        applyFilter();
+    }
+
+    private void downloadDialog() {
+        EditText et = new EditText(this);
+        et.setHint("粘贴视频/图片直链 https://…");
+        et.setTextColor(Color.WHITE);
+        // 剪贴板有链接自动填
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
+                CharSequence clip = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+                if (clip != null && clip.toString().trim().startsWith("http")) et.setText(clip.toString().trim());
+            }
+        } catch (Exception ignored) {}
+        new AlertDialog.Builder(this)
+                .setTitle("链接下载到下载区")
+                .setView(et)
+                .setPositiveButton("开始下载", (d, w) -> {
+                    String url = et.getText().toString().trim();
+                    if (!url.startsWith("http")) { Toast.makeText(this, "粘贴 http 直链", Toast.LENGTH_SHORT).show(); return; }
+                    startDownload(url, "", "");
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void startDownload(String url, String title, String auth) {
+        Downloads.start(this, url, title, auth);
+        Toast.makeText(this, "开始下载，去下载区看进度", Toast.LENGTH_SHORT).show();
+        selectCat("下载", false);
     }
 
     private void addLinkDialog() {
@@ -492,6 +574,7 @@ public class MainActivity extends Activity {
 
     private void driveDialog(Item it) {
         if (it.extra.equals("add_webdav")) { webdavForm(""); return; }
+        if (it.extra.equals("add_download")) { downloadDialog(); return; }
         String msg;
         if (it.title.contains("OneDrive")) {
             new AlertDialog.Builder(this)
@@ -848,7 +931,7 @@ public class MainActivity extends Activity {
             texts.addView(t);
             TextView meta = new TextView(MainActivity.this);
             StringBuilder sb = new StringBuilder();
-            sb.append(it.type.equals("image") ? "图片" : it.type.equals("folder") ? "文件夹" : it.type.equals("drive") || it.type.equals("server") ? "网盘" : "视频");
+            sb.append(it.type.equals("image") ? "图片" : it.type.equals("folder") ? "文件夹" : it.type.equals("downloading") ? "下载中" : it.type.equals("drive") || it.type.equals("server") ? "网盘" : "视频");
             if (!it.author.isEmpty()) sb.append(" · 作者 ").append(it.author);
             if (!it.source.isEmpty()) sb.append(" · ").append(it.source);
             meta.setText(sb.toString());
