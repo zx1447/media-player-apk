@@ -38,7 +38,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String[] CATS = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片", "下载", "网盘", "代理", "喜欢", "历史"};
+    private static final String[] CATS = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "下载", "网盘", "代理", "喜欢", "历史"};
     private static final long AUTO_REFRESH_MS = 14 * 60_000L; // 每14分钟自动更新
     private final android.os.Handler autoHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable autoTask = new Runnable() {
@@ -50,7 +50,7 @@ public class MainActivity extends Activity {
 
     private boolean isAutoCat(String c) {
         return c.equals("iwara全部") || c.equals("HMV") || c.equals("写真")
-                || c.equals("Cosplay") || c.equals("真人") || c.equals("MMD图片");
+                || c.equals("Cosplay") || c.equals("真人");
     }
 
     private String lastUpdateText(String c) {
@@ -301,7 +301,7 @@ public class MainActivity extends Activity {
     private void scanAllCategories() {
         if (scanningAll) { Toast.makeText(this, "正在扫描中…", Toast.LENGTH_SHORT).show(); return; }
         scanningAll = true;
-        String[] cats = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "MMD图片"};
+        String[] cats = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人"};
         status.setText("一键扫描更新开始，共 " + cats.length + " 个区…");
         new Thread(() -> {
             StringBuilder summary = new StringBuilder();

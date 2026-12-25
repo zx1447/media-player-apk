@@ -99,13 +99,6 @@ public class Sources {
                     r.items.addAll(b.items); st.append(b.status);
                     break;
                 }
-                case "MMD图片": {
-                    Result a = iwaraImages(keyword, cat);
-                    r.items.addAll(a.items); st.append(a.status).append("  ");
-                    Result b = konachan(keyword.isEmpty() ? "mikumikudance" : keyword, cat, "Konachan·MMD");
-                    r.items.addAll(b.items); st.append(b.status);
-                    break;
-                }
                 default:
                     st.append("本区无自动来源，可粘贴直链添加");
             }
