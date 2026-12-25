@@ -20,7 +20,7 @@ import android.widget.EditText;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.GridView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -70,6 +70,7 @@ public class MainActivity extends Activity {
     private LinearLayout tabs;
     private LinearLayout subTabs;
     private LinearLayout bottomNav;
+    private GridView grid;
     private String group = "视频";
     // 网盘浏览状态
     private String davUrl = null;
@@ -156,30 +157,13 @@ public class MainActivity extends Activity {
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setPadding(dp(8), dp(4), dp(8), dp(4));
-        sortBtn = smallBtn(newestFirst ? "最新" : "最旧");
-        sortBtn.setOnClickListener(v -> {
-            newestFirst = !newestFirst;
-            store.putBool("newest_first", newestFirst);
-            sortBtn.setText(newestFirst ? "最新" : "最旧");
-            applyFilter();
-        });
-        btnRow.addView(sortBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
-        Button refresh = smallBtn("刷新");
-        refresh.setOnClickListener(v -> refreshCurrent());
-        btnRow.addView(refresh, new LinearLayout.LayoutParams(0, dp(44), 1f));
-        Button add = smallBtn("＋直链");
-        add.setOnClickListener(v -> addLinkDialog());
-        btnRow.addView(add, new LinearLayout.LayoutParams(0, dp(44), 1f));
-        Button dl = smallBtn("⬇下载");
-        dl.setOnClickListener(v -> downloadDialog());
-        btnRow.addView(dl, new LinearLayout.LayoutParams(0, dp(44), 1f));
-        Button tags = smallBtn("标签");
-        tags.setOnClickListener(v -> tagDialog());
-        btnRow.addView(tags, new LinearLayout.LayoutParams(0, dp(44), 1f));
-        Button scanAll = smallBtn("一键扫描");
+        Button scanAll = smallBtn("一键扫描更新全部区");
         scanAll.setBackgroundColor(Color.parseColor("#8E6BC8"));
         scanAll.setOnClickListener(v -> scanAllCategories());
-        btnRow.addView(scanAll, new LinearLayout.LayoutParams(0, dp(44), 1.4f));
+        btnRow.addView(scanAll, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        Button refresh = smallBtn("刷新本区");
+        refresh.setOnClickListener(v -> refreshCurrent());
+        btnRow.addView(refresh, new LinearLayout.LayoutParams(0, dp(44), 1f));
         root.addView(btnRow);
 
         status = new TextView(this);
@@ -188,9 +172,13 @@ public class MainActivity extends Activity {
         status.setPadding(dp(14), dp(2), dp(14), dp(6));
         root.addView(status);
 
-        ListView list = new ListView(this);
+        GridView list = new GridView(this);
+        list.setNumColumns(2);
+        list.setHorizontalSpacing(dp(6));
+        list.setVerticalSpacing(dp(6));
+        list.setPadding(dp(6), dp(6), dp(6), dp(6));
+        grid = list;
         list.setBackgroundColor(Color.BLACK);
-        list.setDividerHeight(1);
         adapter = new ItemAdapter();
         list.setAdapter(adapter);
         list.setOnItemClickListener((parent, view, pos, id) -> onItemClick(shown.get(pos)));
@@ -240,7 +228,7 @@ public class MainActivity extends Activity {
         switch (g) {
             case "视频": return new String[]{"视频", "iwara全部", "HMV", "里番", "MMD"};
             case "图片": return new String[]{"写真", "Cosplay", "真人"};
-            case "我的": return new String[]{"喜欢", "历史", "代理"};
+            case "我的": return new String[]{"喜欢", "历史", "设置"};
             default: return new String[0];
         }
     }
@@ -249,6 +237,7 @@ public class MainActivity extends Activity {
         for (String s : subsOf("视频")) if (s.equals(c)) return "视频";
         for (String s : subsOf("图片")) if (s.equals(c)) return "图片";
         for (String s : subsOf("我的")) if (s.equals(c)) return "我的";
+        if (c.equals("代理")) return "我的";
         return c; // 网盘 / 下载
     }
 
@@ -306,6 +295,8 @@ public class MainActivity extends Activity {
             showDownloads(true);
         } else if (cat.equals("网盘")) {
             showDrives();
+        } else if (cat.equals("设置")) {
+            showSettings();
         } else if (cat.equals("代理")) {
             showProxy();
         } else {
@@ -334,6 +325,7 @@ public class MainActivity extends Activity {
             if (davUrl != null) browseDav(davUrl); else showDrives();
             return;
         }
+        if (cat.equals("设置")) { showSettings(); return; }
         if (cat.equals("代理")) { showProxy(); return; }
         String keyword = search.getText().toString().trim();
         status.setText("正在扫描 " + cat + (keyword.isEmpty() ? "" : "（关键词：" + keyword + "）") + " …");
@@ -415,6 +407,10 @@ public class MainActivity extends Activity {
         }
         shown.sort(Comparator.comparingLong((Item it) -> it.ts));
         if (newestFirst) java.util.Collections.reverse(shown);
+        if (grid != null) {
+            boolean media = !(cat.equals("网盘") || cat.equals("设置") || cat.equals("代理"));
+            grid.setNumColumns(media ? 2 : 1);
+        }
         if (adapter != null) adapter.notifyDataSetChanged();
     }
 
@@ -445,6 +441,9 @@ public class MainActivity extends Activity {
             }
             case "folder":
                 browseDav(it.url);
+                break;
+            case "setting_action":
+                settingAction(it.extra);
                 break;
             case "proxy_action":
                 proxyAction(it.extra);
@@ -614,6 +613,52 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("取消", null)
                 .show();
+    }
+
+    // ---------- 设置区 ----------
+    private void showSettings() {
+        all = new ArrayList<>();
+        long now = System.currentTimeMillis();
+        String[][] rows = {
+            {"粘贴直链添加", "视频/图片直链或 fileditch 相册链接", "add_link"},
+            {"链接下载到下载区", "粘贴直链自动下载", "download"},
+            {"一键扫描更新全部区", "立即抓取所有分类", "scan_all"},
+            {"网盘对接：谷歌网盘", "连接说明 / WebDAV 中转", "drive_google"},
+            {"网盘对接：微软 OneDrive", "授权说明 / WebDAV 中转", "drive_onedrive"},
+            {"网盘对接：移动云盘", "WebDAV 地址在移动云盘设置里看", "drive_mobile"},
+            {"网盘对接：PikPak", "WebDAV 地址在 PikPak 设置里看", "drive_pikpak"},
+            {"添加 WebDAV 网盘", "地址/账号/密码", "add_webdav"},
+            {"代理订阅 / 节点", "导入订阅、粘贴节点、测试出口（没填就走系统网络/VPN）", "proxy"},
+            {"排序：" + (newestFirst ? "最新在前" : "最旧在前"), "点这里切换最新/最旧", "sort"},
+            {"标签筛选", "里番/无码/中文字幕等标签", "tags"},
+        };
+        for (int i = 0; i < rows.length; i++) {
+            Item it = new Item(rows[i][0], "", "", rows[i][1], "setting_action", cat, now - i);
+            it.extra = rows[i][2];
+            all.add(it);
+        }
+        status.setText("设置：直链、下载、网盘对接、代理订阅都在这里");
+        applyFilter();
+    }
+
+    private void settingAction(String a) {
+        switch (a) {
+            case "add_link": addLinkDialog(); break;
+            case "download": downloadDialog(); break;
+            case "scan_all": scanAllCategories(); break;
+            case "add_webdav": webdavForm(""); break;
+            case "proxy": selectCat("代理", false); break;
+            case "sort":
+                newestFirst = !newestFirst;
+                store.putBool("newest_first", newestFirst);
+                showSettings();
+                break;
+            case "tags": tagDialog(); break;
+            case "drive_google": driveDialog(new Item("谷歌网盘 Google Drive", "", "", "", "drive", cat, 0)); break;
+            case "drive_onedrive": driveDialog(new Item("微软 OneDrive", "", "", "", "drive", cat, 0)); break;
+            case "drive_mobile": driveDialog(new Item("移动云盘", "", "", "", "drive", cat, 0)); break;
+            case "drive_pikpak": driveDialog(new Item("PikPak", "", "", "", "drive", cat, 0)); break;
+        }
     }
 
     // ---------- 网盘 ----------
@@ -968,16 +1013,18 @@ public class MainActivity extends Activity {
 
         public View getView(int pos, View convert, ViewGroup parent) {
             Item it = shown.get(pos);
+            boolean media = it.type.equals("video") || it.type.equals("image") || it.type.equals("page");
             LinearLayout row = new LinearLayout(MainActivity.this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setBackgroundColor(Color.BLACK);
-            row.setPadding(dp(10), dp(8), dp(6), dp(8));
+            row.setOrientation(media ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+            row.setGravity(media ? Gravity.TOP : Gravity.CENTER_VERTICAL);
+            row.setBackgroundColor(Color.parseColor("#141414"));
+            row.setPadding(dp(6), dp(6), dp(6), dp(8));
 
             ImageView thumb = new ImageView(MainActivity.this);
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
             thumb.setBackgroundColor(Color.parseColor("#1A1A1A"));
-            row.addView(thumb, new LinearLayout.LayoutParams(dp(84), dp(84)));
+            if (media) row.addView(thumb, new LinearLayout.LayoutParams(-1, dp(120)));
+            else if (!it.thumb.isEmpty()) row.addView(thumb, new LinearLayout.LayoutParams(dp(56), dp(56)));
             thumb.setImageResource(R.drawable.ic_launcher);
             if (!it.thumb.isEmpty()) {
                 String thumbUrl = it.thumb;
@@ -992,37 +1039,43 @@ public class MainActivity extends Activity {
 
             LinearLayout texts = new LinearLayout(MainActivity.this);
             texts.setOrientation(LinearLayout.VERTICAL);
-            texts.setPadding(dp(12), 0, dp(6), 0);
+            texts.setPadding(dp(4), dp(6), dp(4), 0);
             TextView t = new TextView(MainActivity.this);
             t.setText(Uri.decode(it.title));
             t.setTextColor(Color.WHITE);
-            t.setTextSize(15);
+            t.setTextSize(14);
             t.setMaxLines(2);
             texts.addView(t);
             TextView meta = new TextView(MainActivity.this);
             StringBuilder sb = new StringBuilder();
-            sb.append(it.type.equals("image") ? "图片" : it.type.equals("folder") ? "文件夹" : it.type.equals("downloading") ? "下载中" : it.type.equals("drive") || it.type.equals("server") ? "网盘" : "视频");
+            sb.append(it.type.equals("image") ? "图片" : it.type.equals("folder") ? "文件夹" : it.type.equals("downloading") ? "下载中" : it.type.equals("drive") || it.type.equals("server") ? "网盘" : it.type.equals("setting_action") ? "设置" : it.type.equals("proxy_action") || it.type.equals("node") ? "代理" : "视频");
             if (!it.author.isEmpty()) sb.append(" · 作者 ").append(it.author);
             if (!it.source.isEmpty()) sb.append(" · ").append(it.source);
             meta.setText(sb.toString());
             meta.setTextColor(Color.parseColor("#999999"));
-            meta.setTextSize(12);
+            meta.setTextSize(11);
+            meta.setMaxLines(2);
             texts.addView(meta);
-            row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (media) row.addView(texts);
+            else row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
 
-            Button heart = new Button(MainActivity.this);
-            heart.setText(store.isFav(it) ? "♥" : "♡");
-            heart.setTextColor(Color.parseColor("#FF5C8A"));
-            heart.setTextSize(20);
-            heart.setBackgroundColor(Color.TRANSPARENT);
-            heart.setFocusable(false);
-            heart.setOnClickListener(v -> {
-                boolean fav = store.toggleFav(it);
-                heart.setText(fav ? "♥" : "♡");
-                Toast.makeText(MainActivity.this, fav ? "已收藏到喜欢" : "已取消收藏", Toast.LENGTH_SHORT).show();
-                if (cat.equals("喜欢")) selectCat(cat, false);
-            });
-            row.addView(heart, new LinearLayout.LayoutParams(dp(52), dp(52)));
+            if (media) {
+                Button heart = new Button(MainActivity.this);
+                heart.setText(store.isFav(it) ? "♥ 喜欢" : "♡ 喜欢");
+                heart.setTextColor(Color.parseColor("#FF5C8A"));
+                heart.setTextSize(13);
+                heart.setBackgroundColor(Color.TRANSPARENT);
+                heart.setFocusable(false);
+                heart.setMinWidth(0); heart.setMinimumWidth(0); heart.setMinHeight(0); heart.setMinimumHeight(0);
+                heart.setPadding(dp(4), dp(2), dp(4), dp(2));
+                heart.setOnClickListener(v -> {
+                    boolean fav = store.toggleFav(it);
+                    heart.setText(fav ? "♥ 喜欢" : "♡ 喜欢");
+                    Toast.makeText(MainActivity.this, fav ? "已收藏到喜欢" : "已取消收藏", Toast.LENGTH_SHORT).show();
+                    if (cat.equals("喜欢")) selectCat(cat, false);
+                });
+                row.addView(heart, new LinearLayout.LayoutParams(-2, dp(36)));
+            }
             return row;
         }
     }

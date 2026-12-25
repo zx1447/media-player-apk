@@ -31,7 +31,7 @@ public class Sources {
         int to = Math.min(html.length(), center + 3000);
         String chunk = html.substring(from, to);
         String best = ""; int bestDist = Integer.MAX_VALUE;
-        Matcher m = Pattern.compile("(?:poster|src|data-src|data-original|data-lazy-src)=\"([^\"]+\.(?:jpg|jpeg|png|webp)(?:\\?[^\"]*)?)\"", Pattern.CASE_INSENSITIVE).matcher(chunk);
+        Matcher m = Pattern.compile("(?:poster|src|data-src|data-original|data-lazy-src)=\"([^\"]+\\.(?:jpg|jpeg|png|webp)(?:\\?[^\"]*)?)\"", Pattern.CASE_INSENSITIVE).matcher(chunk);
         while (m.find()) {
             String u = Net.unescape(m.group(1));
             String low = u.toLowerCase();
