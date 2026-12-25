@@ -54,6 +54,36 @@ public class Net {
 
     public static Resp get(String url) throws Exception { return request("GET", url, null, null); }
 
+    public static String refererFor(String host) {
+        if (host == null) return "";
+        String h = host.toLowerCase();
+        if (h.contains("fileditch")) return "https://fileditchalbums.st/";
+        if (h.contains("iwara")) return "https://www.iwara.tv/";
+        if (h.contains("hanime1")) return "https://hanime1.me/";
+        if (h.contains("realbooru")) return "https://realbooru.com/";
+        if (h.contains("sankaku")) return "https://chan.sankakucomplex.com/";
+        return "https://" + h + "/";
+    }
+
+    // 探活：Range 请求头 1 字节，返回 HTTP 码（-1=连不上）
+    public static int probe(String url, String auth) {
+        try {
+            HttpURLConnection c = open(url);
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(15000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", UA);
+            c.setRequestProperty("Range", "bytes=0-1");
+            c.setRequestProperty("Accept", "*/*");
+            String ref = refererFor(new URL(url).getHost());
+            if (!ref.isEmpty()) c.setRequestProperty("Referer", ref);
+            if (auth != null && !auth.isEmpty()) c.setRequestProperty("Authorization", auth);
+            int code = c.getResponseCode();
+            c.disconnect();
+            return code;
+        } catch (Exception e) { return -1; }
+    }
+
     public static Resp request(String method, String url, Map<String, String> headers, String body) throws Exception {
         HttpURLConnection c = open(url);
         c.setRequestMethod(method);

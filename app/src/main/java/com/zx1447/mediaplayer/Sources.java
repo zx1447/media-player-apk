@@ -19,6 +19,41 @@ public class Sources {
         public String status = "";
     }
 
+    public static String decodeName(String s) {
+        if (s == null) return "";
+        try { return java.net.URLDecoder.decode(s.replace("+", "%2B"), "UTF-8"); }
+        catch (Exception e) { return s; }
+    }
+
+    // 在链接附近找真实封面图（poster/src/data-src/srcset），选离链接最近的
+    private static String findThumb(String html, int center) {
+        int from = Math.max(0, center - 3000);
+        int to = Math.min(html.length(), center + 3000);
+        String chunk = html.substring(from, to);
+        String best = ""; int bestDist = Integer.MAX_VALUE;
+        Matcher m = Pattern.compile("(?:poster|src|data-src|data-original|data-lazy-src)=\"([^\"]+\.(?:jpg|jpeg|png|webp)(?:\?[^\"]*)?)\"", Pattern.CASE_INSENSITIVE).matcher(chunk);
+        while (m.find()) {
+            String u = Net.unescape(m.group(1));
+            String low = u.toLowerCase();
+            if (low.contains("logo") || low.contains("icon") || low.contains("avatar")
+                    || low.contains("sprite") || low.contains("placeholder") || low.contains("favicon")) continue;
+            if (u.startsWith("//")) u = "https:" + u;
+            else if (u.startsWith("/")) continue;
+            int dist = Math.abs((from + m.start()) - center);
+            if (low.contains("thumb") || low.contains("preview") || low.contains("cover") || low.contains("poster")) dist -= 800;
+            if (dist < bestDist) { bestDist = dist; best = u; }
+        }
+        if (best.isEmpty()) {
+            Matcher sm = Pattern.compile("srcset=\"([^\"]+)\"").matcher(chunk);
+            while (sm.find()) {
+                String first = sm.group(1).trim().split("[ ,]+")[0];
+                if (first.startsWith("//")) first = "https:" + first;
+                if (first.startsWith("http") && first.matches(".*\\.(jpg|jpeg|png|webp).*")) { best = Net.unescape(first); break; }
+            }
+        }
+        return best;
+    }
+
     private static String enc(String s) {
         try { return URLEncoder.encode(s, "UTF-8"); } catch (Exception e) { return s; }
     }
@@ -129,8 +164,9 @@ public class Sources {
                 int before = r.items.size();
                 while (m.find()) {
                     String link = Net.unescape(m.group(1));
-                    String name = link.substring(link.lastIndexOf('/') + 1);
-                    r.items.add(new Item(name, link, "", "fileditch相册", "video", cat, 0));
+                    String name = decodeName(link.substring(link.lastIndexOf('/') + 1));
+                    String thumb = findThumb(resp.body, m.start());
+                    r.items.add(new Item(name, link, thumb, "fileditch相册", "video", cat, 0));
                 }
                 if (r.items.size() == before) break;
             } catch (Exception e) {
@@ -173,8 +209,7 @@ public class Sources {
                     it.authorUrl = au.startsWith("http") ? au : "https://www.iwara.tv" + au;
                     it.author = Net.stripTags(am.group(2));
                 }
-                Matcher im = Pattern.compile("(?:src|data-src)=\"(https?://[^\"]+\\.(?:jpg|png|webp)[^\"]*)\"").matcher(chunk);
-                if (im.find()) it.thumb = Net.unescape(im.group(1));
+                it.thumb = findThumb(html, m.start());
                 r.items.add(it);
             }
         } catch (Exception e) {
@@ -244,10 +279,7 @@ public class Sources {
                 if (tm.find()) title = Net.unescape(tm.group(1));
                 if (title.isEmpty() || title.length() < 2) continue;
                 Item it = new Item(title, link, "", "hanime1·里番", "page", cat, 0);
-                int from = Math.max(0, m.start() - 1200);
-                int to = Math.min(html.length(), m.end() + 1200);
-                Matcher im = Pattern.compile("(?:src|data-src)=\"(https?://[^\"]+\\.(?:jpg|png|webp)[^\"]*)\"").matcher(html.substring(from, to));
-                if (im.find()) it.thumb = Net.unescape(im.group(1));
+                it.thumb = findThumb(html, m.start());
                 r.items.add(it);
             }
             r.status = "hanime1:" + (r.items.isEmpty() ? "✗没解析到(可能需代理/登录)" : "✓" + r.items.size());
@@ -268,7 +300,7 @@ public class Sources {
                 Matcher m = Pattern.compile("(https?://[^\"'\\\\ ]+\\.(?:mp4|m3u8)[^\"'\\\\ ]*)").matcher(resp.body);
                 while (m.find() && r.items.size() < 30) {
                     String u = Net.unescape(m.group(1));
-                    r.items.add(new Item(u.substring(u.lastIndexOf('/') + 1), u, "", "中文里番站", "video", cat, 0));
+                    r.items.add(new Item(decodeName(u.substring(u.lastIndexOf('/') + 1)), u, "", "中文里番站", "video", cat, 0));
                 }
                 r.status = "中文里番站:" + (r.items.isEmpty() ? "✗首页无直链(需进站复制直链粘贴)" : "✓" + r.items.size());
             } catch (Exception e) {

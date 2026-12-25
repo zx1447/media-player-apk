@@ -25,6 +25,9 @@ public class PlayerActivity extends Activity {
     private Store store;
     private boolean loop = false;
     private boolean prepared = false;
+    private boolean retriedRelay = false;
+    private String lastUrl = "";
+    private int probeCode = 0;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -39,7 +42,7 @@ public class PlayerActivity extends Activity {
         root.setBackgroundColor(Color.BLACK);
 
         TextView title = new TextView(this);
-        title.setText(item.title + (item.author.isEmpty() ? "" : "\n作者：" + item.author) + "\n来源：" + item.source);
+        title.setText(Uri.decode(item.title) + (item.author.isEmpty() ? "" : "\n作者：" + item.author) + "\n来源：" + item.source);
         title.setTextColor(Color.WHITE);
         title.setTextSize(15);
         title.setPadding(24, 20, 24, 12);
@@ -95,7 +98,26 @@ public class PlayerActivity extends Activity {
             else status.setText("播放完成");
         });
         video.setOnErrorListener((mp, what, extra) -> {
-            status.setText("播放失败（直链可能过期/被挡），点「原站打开」试试");
+            if (!retriedRelay && lastUrl != null && !lastUrl.isEmpty()) {
+                retriedRelay = true;
+                status.setText("直连播放失败，换中转重试…");
+                play(lastUrl, true, status);
+                return true;
+            }
+            String reason = "播放失败：错误码 " + what + "/" + extra
+                    + (probeCode > 0 ? "，直链探活 HTTP " + probeCode : probeCode == -1 ? "，直链连不上（网络/代理问题）" : "")
+                    + "。可能原因：直链过期、站方挡播放器、编码不支持、代理没开。";
+            status.setText(reason);
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("播放失败")
+                    .setMessage(reason)
+                    .setPositiveButton("原站打开", (d, w) -> {
+                        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(item.url))); }
+                        catch (Exception e) { Toast.makeText(this, "打不开原站", Toast.LENGTH_SHORT).show(); }
+                    })
+                    .setNeutralButton("重试", (d, w) -> { retriedRelay = false; startPlayback(status); })
+                    .setNegativeButton("返回", (d, w) -> finish())
+                    .show();
             return true;
         });
 
@@ -126,7 +148,15 @@ public class PlayerActivity extends Activity {
         }
         boolean direct = url.contains(".mp4") || url.contains(".m3u8") || url.contains(".mkv") || url.contains(".webm");
         if (direct) {
-            play(url);
+            status.setText("正在连接视频…");
+            new Thread(() -> {
+                probeCode = Net.probe(url, item.extra);
+                runOnUiThread(() -> {
+                    status.setText(probeCode == 200 || probeCode == 206
+                            ? "连接成功，加载中…" : "直链探活 HTTP " + probeCode + "，仍尝试播放…");
+                    play(url, Net.proxyApplies(Uri.parse(url).getHost()), status);
+                });
+            }).start();
         } else {
             status.setText("解析直链中…");
             new Thread(() -> {
@@ -134,28 +164,46 @@ public class PlayerActivity extends Activity {
                 runOnUiThread(() -> {
                     if (resolved != null) {
                         status.setText("解析成功，加载中…");
-                        play(resolved);
+                        play(resolved, Net.proxyApplies(Uri.parse(resolved).getHost()), status);
                     } else {
-                        status.setText("没解析到直链（站方挡抓取/需登录），点「原站打开」看，或复制直链到列表区粘贴添加");
+                        status.setText("没解析到直链（站方挡抓取/需登录）");
+                        new android.app.AlertDialog.Builder(this)
+                                .setTitle("解析不到直链")
+                                .setMessage("这个站挡抓取或需要登录，APP 里播不了。点「原站打开」去原站看，或把视频直链复制回来粘贴添加。开代理后重试也可能好。")
+                                .setPositiveButton("原站打开", (d, w) -> {
+                                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(item.url))); }
+                                    catch (Exception e) { Toast.makeText(this, "打不开原站", Toast.LENGTH_SHORT).show(); }
+                                })
+                                .setNegativeButton("返回", (d, w) -> finish())
+                                .show();
                     }
                 });
             }).start();
         }
     }
 
-    private void play(String url) {
+    private void play(String url, boolean useRelay, TextView status) {
+        lastUrl = url;
         Map<String, String> headers = new HashMap<>();
         headers.put("User-Agent", Net.UA);
-        if (!item.extra.isEmpty()) headers.put("Authorization", item.extra);
+        headers.put("Accept", "*/*");
         String host = Uri.parse(url).getHost();
-        if (Net.proxyApplies(host)) {
-            // 播放器不支持代理，走本地中转（中转再走 SOCKS5 节点）
-            video.setVideoURI(Uri.parse(Relay.wrap(url, item.extra)));
-        } else {
-            video.setVideoURI(Uri.parse(url), headers);
+        String ref = Net.refererFor(host);
+        if (!ref.isEmpty()) headers.put("Referer", ref);
+        if (!item.extra.isEmpty()) headers.put("Authorization", item.extra);
+        try {
+            if (useRelay) {
+                // 本地中转：加 Referer/Range，代理开启时再走 SOCKS5 节点
+                video.setVideoURI(Uri.parse(Relay.wrap(url, item.extra)));
+            } else {
+                video.setVideoURI(Uri.parse(url), headers);
+            }
+            video.requestFocus();
+            video.start();
+        } catch (Exception e) {
+            status.setText("播放器启动失败：" + e.getMessage());
+            Toast.makeText(this, "播放失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
         }
-        video.requestFocus();
-        video.start();
     }
 
     @Override

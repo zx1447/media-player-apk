@@ -102,6 +102,8 @@ public class Relay {
             req.append("Host: ").append(url.getHost()).append("\r\n");
             req.append("User-Agent: ").append(Net.UA).append("\r\n");
             req.append("Accept: */*\r\n");
+            String ref = Net.refererFor(url.getHost());
+            if (!ref.isEmpty()) req.append("Referer: ").append(ref).append("\r\n");
             String range = header(headStr, "Range");
             if (range != null) req.append("Range: ").append(range).append("\r\n");
             if (auth != null && !auth.isEmpty()) req.append("Authorization: ").append(auth).append("\r\n");

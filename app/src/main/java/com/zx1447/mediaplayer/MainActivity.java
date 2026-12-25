@@ -136,6 +136,8 @@ public class MainActivity extends Activity {
             Button b = new Button(this);
             b.setText(c);
             b.setTag(c);
+            b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
+            b.setTextSize(15); b.setPadding(dp(14), dp(8), dp(14), dp(8));
             b.setOnClickListener(v -> selectCat(c, false));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
             lp.setMargins(dp(3), 0, dp(3), 0);
@@ -149,6 +151,7 @@ public class MainActivity extends Activity {
         searchRow.setPadding(dp(10), dp(4), dp(10), dp(2));
         search = new EditText(this);
         search.setHint("搜索本区资源（标题/作者/来源）");
+        search.setSingleLine(true);
         search.setTextColor(Color.WHITE);
         search.setHintTextColor(Color.parseColor("#777777"));
         search.setBackgroundColor(Color.parseColor("#1A1A1A"));
@@ -158,7 +161,12 @@ public class MainActivity extends Activity {
             public void onTextChanged(CharSequence s, int a, int b, int c) { applyFilter(); }
             public void afterTextChanged(Editable s) {}
         });
-        searchRow.addView(search, new LinearLayout.LayoutParams(0, -2, 1f));
+        searchRow.addView(search, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        root.addView(searchRow);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setPadding(dp(8), dp(4), dp(8), dp(4));
         sortBtn = smallBtn(newestFirst ? "最新" : "最旧");
         sortBtn.setOnClickListener(v -> {
             newestFirst = !newestFirst;
@@ -166,24 +174,24 @@ public class MainActivity extends Activity {
             sortBtn.setText(newestFirst ? "最新" : "最旧");
             applyFilter();
         });
-        searchRow.addView(sortBtn);
+        btnRow.addView(sortBtn, new LinearLayout.LayoutParams(0, dp(44), 1f));
         Button refresh = smallBtn("刷新");
         refresh.setOnClickListener(v -> refreshCurrent());
-        searchRow.addView(refresh);
+        btnRow.addView(refresh, new LinearLayout.LayoutParams(0, dp(44), 1f));
         Button add = smallBtn("＋直链");
         add.setOnClickListener(v -> addLinkDialog());
-        searchRow.addView(add);
+        btnRow.addView(add, new LinearLayout.LayoutParams(0, dp(44), 1f));
         Button dl = smallBtn("⬇下载");
         dl.setOnClickListener(v -> downloadDialog());
-        searchRow.addView(dl);
+        btnRow.addView(dl, new LinearLayout.LayoutParams(0, dp(44), 1f));
         Button tags = smallBtn("标签");
         tags.setOnClickListener(v -> tagDialog());
-        searchRow.addView(tags);
-        Button scanAll = smallBtn("一键扫描更新");
+        btnRow.addView(tags, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        Button scanAll = smallBtn("一键扫描");
         scanAll.setBackgroundColor(Color.parseColor("#8E6BC8"));
         scanAll.setOnClickListener(v -> scanAllCategories());
-        searchRow.addView(scanAll);
-        root.addView(searchRow);
+        btnRow.addView(scanAll, new LinearLayout.LayoutParams(0, dp(44), 1.4f));
+        root.addView(btnRow);
 
         status = new TextView(this);
         status.setTextColor(Color.parseColor("#999999"));
@@ -207,9 +215,9 @@ public class MainActivity extends Activity {
         b.setText(s);
         b.setTextColor(Color.WHITE);
         b.setBackgroundColor(Color.parseColor("#222222"));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMargins(dp(4), 0, 0, 0);
-        b.setLayoutParams(lp);
+        b.setMinWidth(0); b.setMinimumWidth(0); b.setMinHeight(0); b.setMinimumHeight(0);
+        b.setTextSize(14); b.setPadding(dp(2), dp(6), dp(2), dp(6));
+        b.setSingleLine(true);
         return b;
     }
 
@@ -386,6 +394,7 @@ public class MainActivity extends Activity {
                 selectNode(Integer.parseInt(it.extra));
                 break;
             default: { // video / page
+                Toast.makeText(this, "正在打开播放器…", Toast.LENGTH_SHORT).show();
                 Intent i = new Intent(this, PlayerActivity.class);
                 i.putExtra("item", it.toJson().toString());
                 startActivity(i);
@@ -910,21 +919,23 @@ public class MainActivity extends Activity {
             thumb.setScaleType(ImageView.ScaleType.CENTER_CROP);
             thumb.setBackgroundColor(Color.parseColor("#1A1A1A"));
             row.addView(thumb, new LinearLayout.LayoutParams(dp(84), dp(84)));
+            thumb.setImageResource(R.drawable.ic_launcher);
             if (!it.thumb.isEmpty()) {
                 String thumbUrl = it.thumb;
+                thumb.setTag(thumbUrl);
                 new Thread(() -> {
                     Bitmap bmp = Net.image(thumbUrl);
-                    if (bmp != null) runOnUiThread(() -> thumb.setImageBitmap(bmp));
+                    if (bmp != null) runOnUiThread(() -> {
+                        if (thumbUrl.equals(thumb.getTag())) thumb.setImageBitmap(bmp);
+                    });
                 }).start();
-            } else {
-                thumb.setImageResource(R.drawable.ic_launcher);
             }
 
             LinearLayout texts = new LinearLayout(MainActivity.this);
             texts.setOrientation(LinearLayout.VERTICAL);
             texts.setPadding(dp(12), 0, dp(6), 0);
             TextView t = new TextView(MainActivity.this);
-            t.setText(it.title);
+            t.setText(Uri.decode(it.title));
             t.setTextColor(Color.WHITE);
             t.setTextSize(15);
             t.setMaxLines(2);
