@@ -123,6 +123,10 @@ public class Sources {
                     break;
                 }
                 case "Cosplay": {
+                    Result p1 = htmlImages("https://ciyuandao.com/photo", cat, "次元岛·私影");
+                    r.items.addAll(p1.items); st.append(p1.status).append("  ");
+                    Result p2 = htmlImages("https://cosplay8.com/photo", cat, "Cosplay8·私房写真");
+                    r.items.addAll(p2.items); st.append(p2.status).append("  ");
                     // 大尺度真人 cosplay 多渠道
                     Result a = realbooru(keyword.isEmpty() ? "cosplay photoshoot -convention" : "cosplay photoshoot " + keyword, cat, "Realbooru·私房");
                     r.items.addAll(a.items); st.append(a.status).append("  ");
@@ -141,6 +145,10 @@ public class Sources {
                     break;
                 }
                 case "写真": {
+                    Result p1 = htmlImages("https://ciyuandao.com/photo", cat, "次元岛·私影");
+                    r.items.addAll(p1.items); st.append(p1.status).append("  ");
+                    Result p2 = htmlImages("https://cosplay8.com/photo", cat, "Cosplay8·私房写真");
+                    r.items.addAll(p2.items); st.append(p2.status).append("  ");
                     Result a = sankaku("https://idol.sankakuapi.com/posts", keyword.isEmpty() ? "gravure photoshoot -convention" : keyword, cat, "IdolComplex·私房写真");
                     r.items.addAll(a.items); st.append(a.status).append("  ");
                     Result b = realbooru(keyword.isEmpty() ? "photoshoot indoors -convention" : keyword, cat, "Realbooru·私房");
@@ -156,6 +164,10 @@ public class Sources {
                     break;
                 }
                 case "真人": {
+                    Result p1 = htmlImages("https://ciyuandao.com/photo", cat, "次元岛·私影");
+                    r.items.addAll(p1.items); st.append(p1.status).append("  ");
+                    Result p2 = htmlImages("https://cosplay8.com/photo", cat, "Cosplay8·私房写真");
+                    r.items.addAll(p2.items); st.append(p2.status).append("  ");
                     Result a = realbooru(keyword.isEmpty() ? "photoshoot indoors -convention" : keyword, cat, "Realbooru·私房");
                     r.items.addAll(a.items); st.append(a.status).append("  ");
                     Result b = sankaku("https://idol.sankakuapi.com/posts", keyword.isEmpty() ? "gravure -convention" : keyword, cat, "IdolComplex·私房");
