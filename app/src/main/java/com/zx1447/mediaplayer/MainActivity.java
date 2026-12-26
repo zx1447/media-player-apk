@@ -38,7 +38,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
-    private static final String[] CATS = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人", "下载", "网盘", "代理", "喜欢", "历史"};
+    private static final String[] CATS = {"视频", "iwara全部", "HMV", "里番", "MMD", "filester", "写真", "Cosplay", "真人", "下载", "网盘", "代理", "喜欢", "历史"};
     private static final long AUTO_REFRESH_MS = 14 * 60_000L; // 每14分钟自动更新
     private final android.os.Handler autoHandler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable autoTask = new Runnable() {
@@ -226,7 +226,7 @@ public class MainActivity extends Activity {
 
     private String[] subsOf(String g) {
         switch (g) {
-            case "视频": return new String[]{"视频", "iwara全部", "HMV", "里番", "MMD"};
+            case "视频": return new String[]{"视频", "iwara全部", "HMV", "里番", "MMD", "filester"};
             case "图片": return new String[]{"写真", "Cosplay", "真人"};
             case "我的": return new String[]{"喜欢", "历史", "设置"};
             default: return new String[0];
@@ -363,7 +363,7 @@ public class MainActivity extends Activity {
     private void scanAllCategories() {
         if (scanningAll) { Toast.makeText(this, "正在扫描中…", Toast.LENGTH_SHORT).show(); return; }
         scanningAll = true;
-        String[] cats = {"视频", "iwara全部", "HMV", "里番", "MMD", "写真", "Cosplay", "真人"};
+        String[] cats = {"视频", "iwara全部", "HMV", "里番", "MMD", "filester", "写真", "Cosplay", "真人"};
         status.setText("一键扫描更新开始，共 " + cats.length + " 个区…");
         new Thread(() -> {
             StringBuilder summary = new StringBuilder();
@@ -584,7 +584,7 @@ public class MainActivity extends Activity {
 
     private void addLinkDialog() {
         EditText et = new EditText(this);
-        et.setHint("粘贴视频/图片直链，或 fileditch 相册链接");
+        et.setHint("粘贴视频/图片直链，或 fileditch/filester 相册链接");
         et.setTextColor(Color.WHITE);
         new AlertDialog.Builder(this)
                 .setTitle("添加直链到「" + cat + "」")
@@ -592,10 +592,13 @@ public class MainActivity extends Activity {
                 .setPositiveButton("添加", (d, w) -> {
                     String url = et.getText().toString().trim();
                     if (url.isEmpty()) return;
-                    if (url.contains("fileditchalbums")) {
+                    if (url.contains("fileditchalbums") || url.contains("filester.me/f/")) {
                         status.setText("正在抓取相册…");
                         new Thread(() -> {
-                            Sources.Result r = Sources.fileditch(url, cat.equals("网盘") || cat.equals("喜欢") || cat.equals("历史") ? "视频" : cat);
+                            String targetCat = cat.equals("网盘") || cat.equals("喜欢") || cat.equals("历史") ? "视频" : cat;
+                            Sources.Result r = url.contains("filester.me/f/")
+                                    ? Sources.filester(url, targetCat)
+                                    : Sources.fileditch(url, targetCat);
                             runOnUiThread(() -> {
                                 for (Item it : r.items) store.addCustom(it);
                                 status.setText(r.status);
@@ -623,7 +626,7 @@ public class MainActivity extends Activity {
         all = new ArrayList<>();
         long now = System.currentTimeMillis();
         String[][] rows = {
-            {"粘贴直链添加", "视频/图片直链或 fileditch 相册链接", "add_link"},
+            {"粘贴直链添加", "视频/图片直链或 fileditch/filester 相册链接", "add_link"},
             {"链接下载到下载区", "粘贴直链自动下载", "download"},
             {"一键扫描更新全部区", "立即抓取所有分类", "scan_all"},
             {"网盘对接：谷歌网盘", "连接说明 / WebDAV 中转", "drive_google"},

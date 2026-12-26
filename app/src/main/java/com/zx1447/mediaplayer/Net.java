@@ -24,7 +24,7 @@ public class Net {
     public static volatile boolean proxyEnabled = false;
     public static volatile boolean proxyOnlyForeign = true;
     private static final String[] FOREIGN = {
-            "iwara.tv", "fileditch", "realbooru.com", "sankaku", "konachan.com",
+            "iwara.tv", "fileditch", "filester", "cdn.cr", "realbooru.com", "sankaku", "konachan.com",
             "hentai-cosplay.com", "cosplayjav.pl", "danbooru", "gelbooru", "yande.re",
             "91dongman", "hanime1.me", "github.com", "githubusercontent.com"
     };
@@ -58,6 +58,7 @@ public class Net {
         if (host == null) return "";
         String h = host.toLowerCase();
         if (h.contains("fileditch")) return "https://fileditchalbums.st/";
+        if (h.contains("filester") || h.contains("cdn.cr")) return "https://filester.me/";
         if (h.contains("iwara")) return "https://www.iwara.tv/";
         if (h.contains("hanime1")) return "https://hanime1.me/";
         if (h.contains("realbooru")) return "https://realbooru.com/";

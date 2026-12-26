@@ -169,7 +169,7 @@ public class PlayerActivity extends Activity {
         } else {
             status.setText("解析直链中…");
             new Thread(() -> {
-                String resolved = Sources.iwaraResolve(url);
+                String resolved = url.contains("filester.me/d/") ? Sources.filesterResolve(url) : Sources.iwaraResolve(url);
                 runOnUiThread(() -> {
                     if (resolved != null) {
                         status.setText("解析成功，加载中…");

@@ -96,6 +96,11 @@ public class Sources {
                     r.items.addAll(b.items); st.append(b.status);
                     break;
                 }
+                case "filester": {
+                    Result a = filester("https://filester.me/f/8dbd539a6b8c49b9", cat);
+                    r.items.addAll(a.items); st.append(a.status);
+                    break;
+                }
                 case "iwara全部": {
                     Result a = iwaraVideos(keyword, cat, "iwara全部视频");
                     r.items.addAll(a.items); st.append(a.status);
@@ -226,6 +231,70 @@ public class Sources {
         dedupe(r.items);
         r.status = "fileditch:" + (r.items.isEmpty() ? "✗" + lastCode + "(挡抓取就粘贴直链)" : "✓" + r.items.size() + "个/" + okPages + "页");
         return r;
+    }
+
+    // ---------- filester 相册（手机本地抓列表/封面，播放时本地换直链） ----------
+    public static Result filester(String albumUrl, String cat) {
+        Result r = new Result();
+        int okPages = 0, lastCode = 0;
+        String base = albumUrl.replaceAll("\\?.*$", "");
+        for (int p = 1; p <= 12; p++) {
+            try {
+                Net.Resp resp = Net.get(base + "?page=" + p);
+                lastCode = resp.code;
+                if (resp.code != 200) break;
+                okPages++;
+                int before = r.items.size();
+                Matcher m = Pattern.compile(
+                        "data-name=\"([^\"]+)\"\\s+data-size=\"(\\d+)\"\\s+data-date=\"([^\"]*)\"\\s+onclick=\"window\\.location\\.href='/d/([A-Za-z0-9_-]+)'\"[\\s\\S]*?<img src=\"(/t/[^\"]+)\"",
+                        Pattern.CASE_INSENSITIVE).matcher(resp.body);
+                while (m.find()) {
+                    String name = Net.unescape(m.group(1));
+                    String low = name.toLowerCase();
+                    if (!(low.endsWith(".mp4") || low.endsWith(".mkv") || low.endsWith(".webm") || low.endsWith(".mov"))) continue;
+                    long ts = 0;
+                    try {
+                        ts = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+                                .parse(m.group(3)).getTime();
+                    } catch (Exception ignored) {}
+                    Item it = new Item(name, "https://filester.me/d/" + m.group(4),
+                            "https://filester.me" + m.group(5), "filester·bunbun", "page", cat, ts);
+                    long size = 0;
+                    try { size = Long.parseLong(m.group(2)); } catch (Exception ignored) {}
+                    if (size > 0) it.author = size >= 1073741824L
+                            ? String.format(java.util.Locale.US, "%.2f GB", size / 1073741824.0)
+                            : String.format(java.util.Locale.US, "%.0f MB", size / 1048576.0);
+                    r.items.add(it);
+                }
+                if (r.items.size() == before) break;
+                if (!resp.body.contains("href=\"?page=" + (p + 1) + "\"")) break;
+            } catch (Exception e) {
+                lastCode = -1;
+                break;
+            }
+        }
+        dedupe(r.items);
+        r.status = "filester:" + (r.items.isEmpty() ? "✗" + lastCode + "(挡抓取就开代理试试)" : "✓" + r.items.size() + "个/" + okPages + "页");
+        return r;
+    }
+
+    // filester 详情页解析直链（播放前调用；token 绑请求 IP 且 30 分钟过期，必须本机现换）
+    public static String filesterResolve(String pageUrl) {
+        try {
+            String slug = pageUrl.replaceAll("\\?.*$", "");
+            slug = slug.substring(slug.lastIndexOf('/') + 1);
+            java.util.Map<String, String> h = new java.util.HashMap<>();
+            h.put("Content-Type", "application/json");
+            h.put("Referer", pageUrl);
+            Net.Resp resp = Net.request("POST", "https://filester.me/v2/api/public/view", h,
+                    "{\"file_slug\":\"" + slug + "\"}");
+            if (resp.code != 200) return null;
+            JSONObject o = new JSONObject(resp.body);
+            String server = o.optString("server"), file = o.optString("file"), token = o.optString("token");
+            if (server.isEmpty() || file.isEmpty() || token.isEmpty()) return null;
+            return server + "/v2/" + file + "?token=" + token;
+        } catch (Exception ignored) {}
+        return null;
     }
 
     // ---------- iwara 视频 ----------
