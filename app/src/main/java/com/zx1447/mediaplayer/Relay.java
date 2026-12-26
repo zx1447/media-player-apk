@@ -4,8 +4,7 @@ import android.util.Base64;
 
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.net.InetSocketAddress;
-import java.net.Proxy;
+import java.net.HttpURLConnection;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.URL;
@@ -13,10 +12,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
-import javax.net.ssl.SSLSocket;
-import javax.net.ssl.SSLSocketFactory;
-
-// 本地 HTTP 中转：播放器 -> 127.0.0.1:18081 -> (SOCKS5 代理) -> 目标站，支持 Range
+// 本地 HTTP 中转：播放器 -> 127.0.0.1:18081 -> (SOCKS5 代理) -> 目标站
+// 加 UA/Referer 请求头，透传 Range，自动跟重定向、解 chunked（旧版原样转发会让播放器解析失败）
 public class Relay {
     public static final int PORT = 18081;
     private static boolean started = false;
@@ -53,10 +50,11 @@ public class Relay {
     }
 
     private static void handle(Socket client) {
+        HttpURLConnection conn = null;
         try {
             InputStream cin = client.getInputStream();
             StringBuilder head = new StringBuilder();
-            int b, matched = 0;
+            int b;
             while ((b = cin.read()) >= 0) {
                 head.append((char) b);
                 if (head.toString().endsWith("\r\n\r\n")) break;
@@ -76,54 +74,50 @@ public class Relay {
             String target = new String(Base64.decode(params.get("u"), Base64.URL_SAFE), StandardCharsets.UTF_8);
             String auth = params.containsKey("a")
                     ? new String(Base64.decode(params.get("a"), Base64.URL_SAFE), StandardCharsets.UTF_8) : null;
-            URL url = new URL(target);
-            boolean https = url.getProtocol().equals("https");
-            int port = url.getPort() > 0 ? url.getPort() : (https ? 443 : 80);
 
-            Socket sock;
-            if (Net.proxyApplies(url.getHost())) {
-                Proxy proxy = new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", ProxyCore.SOCKS_PORT));
-                sock = new Socket(proxy);
-            } else {
-                sock = new Socket();
-            }
-            sock.connect(new InetSocketAddress(url.getHost(), port), 20000);
-            sock.setSoTimeout(60000);
-            if (https) {
-                SSLSocketFactory f = (SSLSocketFactory) SSLSocketFactory.getDefault();
-                SSLSocket ssl = (SSLSocket) f.createSocket(sock, url.getHost(), port, true);
-                ssl.startHandshake();
-                sock = ssl;
-            }
-            String reqPath = url.getPath().isEmpty() ? "/" : url.getPath();
-            if (url.getQuery() != null) reqPath += "?" + url.getQuery();
-            StringBuilder req = new StringBuilder();
-            req.append("GET ").append(reqPath).append(" HTTP/1.1\r\n");
-            req.append("Host: ").append(url.getHost()).append("\r\n");
-            req.append("User-Agent: ").append(Net.UA).append("\r\n");
-            req.append("Accept: */*\r\n");
-            String ref = Net.refererFor(url.getHost());
-            if (!ref.isEmpty()) req.append("Referer: ").append(ref).append("\r\n");
+            conn = Net.open(target); // 内置代理适用于该站时走 SOCKS5，否则系统网络
+            conn.setConnectTimeout(20000);
+            conn.setReadTimeout(60000);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", Net.UA);
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Accept-Encoding", "identity");
+            String ref = Net.refererFor(new URL(target).getHost());
+            if (!ref.isEmpty()) conn.setRequestProperty("Referer", ref);
             String range = header(headStr, "Range");
-            if (range != null) req.append("Range: ").append(range).append("\r\n");
-            if (auth != null && !auth.isEmpty()) req.append("Authorization: ").append(auth).append("\r\n");
-            req.append("Connection: close\r\n\r\n");
-            OutputStream sout = sock.getOutputStream();
-            sout.write(req.toString().getBytes(StandardCharsets.UTF_8));
-            sout.flush();
+            if (range != null) conn.setRequestProperty("Range", range);
+            if (auth != null && !auth.isEmpty()) conn.setRequestProperty("Authorization", auth);
 
-            InputStream sin = sock.getInputStream();
+            int code = conn.getResponseCode();
             OutputStream cout = client.getOutputStream();
-            byte[] buf = new byte[32768];
-            int n;
-            while ((n = sin.read(buf)) > 0) {
-                cout.write(buf, 0, n);
-                cout.flush();
+            StringBuilder resp = new StringBuilder();
+            resp.append("HTTP/1.1 ").append(code).append(code == 206 ? " Partial Content" : " OK").append("\r\n");
+            String ct = conn.getContentType();
+            resp.append("Content-Type: ").append(ct != null ? ct : "video/mp4").append("\r\n");
+            long len = conn.getContentLengthLong();
+            if (len >= 0) resp.append("Content-Length: ").append(len).append("\r\n");
+            String cr = conn.getHeaderField("Content-Range");
+            if (cr != null) resp.append("Content-Range: ").append(cr).append("\r\n");
+            resp.append("Accept-Ranges: bytes\r\n");
+            resp.append("Connection: close\r\n\r\n");
+            cout.write(resp.toString().getBytes(StandardCharsets.UTF_8));
+
+            InputStream sin = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (sin != null) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = sin.read(buf)) > 0) {
+                    cout.write(buf, 0, n);
+                    cout.flush();
+                }
+                sin.close();
             }
-            sock.close();
+            cout.flush();
             client.close();
         } catch (Exception e) {
             try { client.close(); } catch (Exception ignored) {}
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 }
