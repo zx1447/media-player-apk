@@ -37,9 +37,13 @@ public class Net {
         return false;
     }
 
-    public static HttpURLConnection open(String url) throws Exception {
+    public static HttpURLConnection open(String url) throws Exception { return openMode(url, -1); }
+
+    // mode: -1=自动(按代理设置) 0=强制直连(系统网络/VPN) 1=强制内置SOCKS5
+    public static HttpURLConnection openMode(String url, int mode) throws Exception {
         URL u = new URL(url);
-        if (proxyApplies(u.getHost())) {
+        boolean useProxy = mode == 1 ? ProxyCore.isRunning() : mode == 0 ? false : proxyApplies(u.getHost());
+        if (useProxy) {
             Proxy p = new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", ProxyCore.SOCKS_PORT));
             return (HttpURLConnection) u.openConnection(p);
         }
@@ -66,12 +70,22 @@ public class Net {
         return "https://" + h + "/";
     }
 
-    // 探活：Range 请求头 1 字节，返回 HTTP 码（-1=连不上）
-    public static int probe(String url, String auth) {
+    public static class Probe {
+        public int code = -1; public long total = -1; public String range = ""; public String host = ""; public String err = "";
+        public String describe() {
+            return "探活HTTP " + code + (code == 206 ? "(支持Range)" : code == 200 ? "(忽略Range)" : "")
+                    + (total > 0 ? " 大小" + (total / 1048576) + "MB" : "") + (host.isEmpty() ? "" : " 主机" + host)
+                    + (err.isEmpty() ? "" : " 错误" + err);
+        }
+    }
+
+    // 探活：Range 请求 2 字节，看是否真支持 Range（206）还是忽略（200，大文件 moov 在尾部会一直缓冲）
+    public static Probe probeInfo(String url, String auth) {
+        Probe pr = new Probe();
         try {
             HttpURLConnection c = open(url);
-            c.setConnectTimeout(12000);
-            c.setReadTimeout(15000);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(10000);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("User-Agent", UA);
             c.setRequestProperty("Range", "bytes=0-1");
@@ -79,11 +93,19 @@ public class Net {
             String ref = refererFor(new URL(url).getHost());
             if (!ref.isEmpty()) c.setRequestProperty("Referer", ref);
             if (auth != null && !auth.isEmpty()) c.setRequestProperty("Authorization", auth);
-            int code = c.getResponseCode();
+            pr.code = c.getResponseCode();
+            pr.host = c.getURL().getHost();
+            pr.range = c.getHeaderField("Content-Range") == null ? "" : c.getHeaderField("Content-Range");
+            if (!pr.range.isEmpty() && pr.range.contains("/")) {
+                try { pr.total = Long.parseLong(pr.range.substring(pr.range.lastIndexOf('/') + 1).trim()); } catch (Exception ignored) {}
+            }
+            if (pr.total <= 0) pr.total = c.getContentLengthLong();
             c.disconnect();
-            return code;
-        } catch (Exception e) { return -1; }
+            return pr;
+        } catch (Exception e) { pr.err = e.getClass().getSimpleName(); return pr; }
     }
+
+    public static int probe(String url, String auth) { return probeInfo(url, auth).code; }
 
     public static Resp request(String method, String url, Map<String, String> headers, String body) throws Exception {
         HttpURLConnection c = open(url);

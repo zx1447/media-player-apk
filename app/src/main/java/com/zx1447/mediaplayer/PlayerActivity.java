@@ -19,6 +19,7 @@ import androidx.media3.common.Player;
 import androidx.media3.datasource.DataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.okhttp.OkHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
@@ -40,9 +41,17 @@ public class PlayerActivity extends Activity {
     private boolean loop = false;
     private boolean prepared = false;
     private boolean resumed = false;
-    private boolean retriedRelay = false;
     private String lastUrl = "";
     private int probeCode = 0;
+    private Net.Probe probe;
+    // 换路重试：0=直连 1=本地Relay(自动路由) 2=Relay反路由(直连<->内置代理)
+    private int[] attempts = {0, 1, 2};
+    private int attemptIdx = 0;
+    private boolean readyThisAttempt = false;
+    private long savedPos = 0;
+    private final StringBuilder attemptLog = new StringBuilder();
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable watchdog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -82,7 +91,7 @@ public class PlayerActivity extends Activity {
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER);
         Button retry = btn("重试");
-        retry.setOnClickListener(v -> { retriedRelay = false; prepared = false; resumed = false; startPlayback(); });
+        retry.setOnClickListener(v -> { prepared = false; resumed = false; savedPos = 0; startPlayback(); });
         Button fav = btn(store.isFav(item) ? "♥ 已收藏" : "♡ 收藏");
         fav.setOnClickListener(v -> fav.setText(store.toggleFav(item) ? "♥ 已收藏" : "♡ 收藏"));
         Button loopBtn = btn("循环：关");
@@ -123,32 +132,26 @@ public class PlayerActivity extends Activity {
     }
 
     private void startPlayback() {
+        attemptIdx = 0;
+        attemptLog.setLength(0);
         String url = item.url;
         if (url.startsWith("/") || url.startsWith("file://")) {
             status.setText("本地文件播放中…");
-            play(url.startsWith("/") ? "file://" + url : url, false);
+            attempts = new int[]{0};
+            lastUrl = url.startsWith("/") ? "file://" + url : url;
+            playAttempt();
             return;
         }
         boolean direct = url.contains(".mp4") || url.contains(".m3u8") || url.contains(".mkv") || url.contains(".webm");
         if (direct) {
-            status.setText("正在连接视频…");
-            new Thread(() -> {
-                probeCode = Net.probe(url, item.extra);
-                runOnUiThread(() -> {
-                    status.setText(probeCode == 200 || probeCode == 206
-                            ? "连接成功，加载中…" : "直链探活 HTTP " + probeCode + "，仍尝试播放…");
-                    play(url, false);
-                });
-            }).start();
+            probeAndPlay(url);
         } else {
             status.setText("解析直链中…");
             new Thread(() -> {
                 String resolved = url.contains("filester.me/d/") ? Sources.filesterResolve(url) : Sources.iwaraResolve(url);
                 runOnUiThread(() -> {
-                    if (resolved != null) {
-                        status.setText("解析成功，加载中…");
-                        play(resolved, false);
-                    } else {
+                    if (resolved != null) probeAndPlay(resolved);
+                    else {
                         status.setText("没解析到直链（站方挡抓取/需登录）");
                         new android.app.AlertDialog.Builder(this)
                                 .setTitle("解析不到直链")
@@ -160,6 +163,100 @@ public class PlayerActivity extends Activity {
                 });
             }).start();
         }
+    }
+
+    // 先探活看 Range 支持：206=直连优先；200忽略Range/连不上/403=Relay优先（合成206/换路由）
+    private void probeAndPlay(String url) {
+        lastUrl = url;
+        status.setText("正在连接视频…");
+        new Thread(() -> {
+            probe = Net.probeInfo(url, item.extra);
+            probeCode = probe.code;
+            runOnUiThread(() -> {
+                attempts = probeCode == 206 ? new int[]{0, 1, 2} : new int[]{1, 0, 2};
+                attemptIdx = 0;
+                status.setText(probe.describe() + "，加载中…");
+                playAttempt();
+            });
+        }).start();
+    }
+
+    private String modeName(int mode) {
+        if (mode == 0) return "直连";
+        if (mode == 1) return "本地中转";
+        return Net.proxyApplies(Uri.parse(lastUrl).getHost()) ? "中转·强制直连" : "中转·强制内置代理";
+    }
+
+    private void playAttempt() {
+        readyThisAttempt = false;
+        int mode = attempts[attemptIdx];
+        attemptLog.append("尝试").append(attemptIdx + 1).append(":").append(modeName(mode)).append(" ");
+        if (attemptIdx > 0) status.setText("换路重试 " + (attemptIdx + 1) + "/" + attempts.length + "（" + modeName(mode) + "）…");
+        play(lastUrl, mode);
+        armWatchdog(12000, "缓冲12秒没开始");
+    }
+
+    // 缓冲看门狗：一直 00:00 缓冲不报错时，超时自动换下一条路，不再无限等
+    private void armWatchdog(long ms, String reason) {
+        cancelWatchdog();
+        watchdog = () -> nextAttempt(reason);
+        handler.postDelayed(watchdog, ms);
+    }
+
+    private void cancelWatchdog() {
+        if (watchdog != null) { handler.removeCallbacks(watchdog); watchdog = null; }
+    }
+
+    private void nextAttempt(String reason) {
+        cancelWatchdog();
+        if (player != null) {
+            try { long pos = player.getCurrentPosition(); if (pos > 0) savedPos = pos; } catch (Exception ignored) {}
+        }
+        attemptLog.append("[").append(reason).append("] ");
+        if (attemptIdx + 1 < attempts.length) {
+            attemptIdx++;
+            // filester 直链 token 绑 IP：换路由前重新解析，避免旧 token 在新 IP 上失效
+            if (item.url.contains("filester.me/d/")) {
+                status.setText(reason + "，重新解析直链换路…");
+                new Thread(() -> {
+                    String resolved = Sources.filesterResolve(item.url);
+                    runOnUiThread(() -> { if (resolved != null) lastUrl = resolved; playAttempt(); });
+                }).start();
+            } else {
+                status.setText(reason + "，换路重试…");
+                playAttempt();
+            }
+        } else {
+            failDialog(reason);
+        }
+    }
+
+    private String detailLog(String reason) {
+        return reason + "\n标题：" + Uri.decode(item.title) + "\n链接：" + item.url
+                + "\n" + (probe != null ? probe.describe() : "未探活")
+                + "\n尝试记录：" + attemptLog
+                + "\n" + Relay.lastLog
+                + "\n内置代理：" + (Net.proxyEnabled ? "开" : "关（走系统网络/VPN）")
+                + "\n缓冲进度：" + (player != null ? player.getBufferedPercentage() + "% 位置" + player.getCurrentPosition() + "ms" : "无播放器");
+    }
+
+    private void failDialog(String reason) {
+        cancelWatchdog();
+        String msg = "几条路都试了（直连/中转/反路由）：" + reason
+                + (probe != null ? "。" + probe.describe() : "")
+                + "。可能原因：站方限速/挡播放器、代理或VPN线路不通、编码不支持。日志复制发我看。";
+        status.setText(msg);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("播放失败")
+                .setMessage(msg)
+                .setPositiveButton("原站打开", (d, w) -> openOrigin())
+                .setNeutralButton("复制日志", (d, w) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("播放日志", detailLog(reason)));
+                    Toast.makeText(this, "日志已复制", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("返回", (d, w) -> finish())
+                .show();
     }
 
     // ExoPlayer 数据源：UA/Referer/Authorization 请求头 + Range 分段 + 跨协议重定向；
@@ -174,8 +271,8 @@ public class PlayerActivity extends Activity {
         if (Net.proxyApplies(Uri.parse(url).getHost())) {
             OkHttpClient client = new OkHttpClient.Builder()
                     .proxy(new Proxy(Proxy.Type.SOCKS, new InetSocketAddress("127.0.0.1", ProxyCore.SOCKS_PORT)))
-                    .connectTimeout(20, TimeUnit.SECONDS)
-                    .readTimeout(30, TimeUnit.SECONDS)
+                    .connectTimeout(12, TimeUnit.SECONDS)
+                    .readTimeout(15, TimeUnit.SECONDS)
                     .followRedirects(true)
                     .followSslRedirects(true)
                     .build();
@@ -187,15 +284,17 @@ public class PlayerActivity extends Activity {
                 .setUserAgent(Net.UA)
                 .setDefaultRequestProperties(headers)
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(20000)
-                .setReadTimeoutMs(30000);
+                .setConnectTimeoutMs(12000)
+                .setReadTimeoutMs(15000);
     }
 
-    private void play(String url, boolean useRelay) {
+    private void play(String url, int mode) {
         lastUrl = url;
+        boolean useRelay = mode != 0;
         releasePlayer();
         try {
-            String playUrl = useRelay ? Relay.wrap(url, item.extra) : url;
+            int relayMode = mode == 2 ? (Net.proxyApplies(Uri.parse(url).getHost()) ? 0 : 1) : -1;
+            String playUrl = useRelay ? Relay.wrap(url, item.extra, relayMode) : url;
             // 中转模式：连本地 Relay（它负责请求头/Range/代理），数据源本身直连不走 SOCKS
             DataSource.Factory factory = useRelay
                     ? new DefaultHttpDataSource.Factory().setUserAgent(Net.UA)
@@ -204,6 +303,9 @@ public class PlayerActivity extends Activity {
                     : dataSourceFactory(url);
             player = new ExoPlayer.Builder(this)
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(factory))
+                    .setLoadControl(new DefaultLoadControl.Builder()
+                            .setBufferDurationsMs(15000, 50000, 1500, 3000)
+                            .build())
                     .build();
             playerView.setPlayer(player);
             player.setRepeatMode(loop ? Player.REPEAT_MODE_ONE : Player.REPEAT_MODE_OFF);
@@ -212,10 +314,12 @@ public class PlayerActivity extends Activity {
                 public void onPlaybackStateChanged(int state) {
                     if (state == Player.STATE_READY) {
                         prepared = true;
+                        readyThisAttempt = true;
+                        cancelWatchdog();
                         status.setText("播放中（点画面出进度条，可拖动快进）");
                         if (!resumed) {
                             resumed = true;
-                            long pos = store.progressOf(item);
+                            long pos = savedPos > 0 ? savedPos : store.progressOf(item);
                             long dur = player.getDuration();
                             if (pos > 5000 && (dur <= 0 || pos < dur - 5000)) {
                                 player.seekTo(pos);
@@ -223,7 +327,8 @@ public class PlayerActivity extends Activity {
                             }
                         }
                     } else if (state == Player.STATE_BUFFERING) {
-                        status.setText("缓冲中…");
+                        status.setText(readyThisAttempt ? "缓冲中…（20秒不好自动换路）" : "缓冲中…（12秒没开始自动换路）");
+                        if (readyThisAttempt) armWatchdog(20000, "播放中缓冲20秒");
                     } else if (state == Player.STATE_ENDED) {
                         store.addHistory(item, 0);
                         status.setText("播放完成");
@@ -232,31 +337,12 @@ public class PlayerActivity extends Activity {
 
                 @Override
                 public void onPlayerError(PlaybackException error) {
-                    if (!retriedRelay && lastUrl != null && !lastUrl.isEmpty()
-                            && !lastUrl.startsWith("/") && !lastUrl.startsWith("file://")) {
-                        retriedRelay = true;
-                        status.setText("直连播放失败，换本地中转重试…");
-                        play(lastUrl, true);
+                    attemptLog.append("错误:").append(error.getErrorCodeName()).append(" ");
+                    if (lastUrl != null && (lastUrl.startsWith("/") || lastUrl.startsWith("file://"))) {
+                        failDialog("本地文件播放错误 " + error.getErrorCodeName());
                         return;
                     }
-                    String reason = "播放失败：" + error.getErrorCodeName()
-                            + (probeCode > 0 ? "，直链探活 HTTP " + probeCode : probeCode == -1 ? "，直链连不上（网络/代理问题）" : "")
-                            + "。可能原因：直链过期、站方挡播放器、编码不支持、代理没开。";
-                    status.setText(reason);
-                    new android.app.AlertDialog.Builder(PlayerActivity.this)
-                            .setTitle("播放失败")
-                            .setMessage(reason)
-                            .setPositiveButton("原站打开", (d, w) -> openOrigin())
-                            .setNeutralButton("复制日志", (d, w) -> {
-                                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                                String log = reason + "\n标题：" + Uri.decode(item.title) + "\n链接：" + item.url
-                                        + "\n探活HTTP：" + probeCode + "\n内置代理：" + (Net.proxyEnabled ? "开" : "关（走系统网络/VPN）")
-                                        + "\n错误详情：" + error.getMessage();
-                                cm.setPrimaryClip(android.content.ClipData.newPlainText("播放日志", log));
-                                Toast.makeText(PlayerActivity.this, "日志已复制", Toast.LENGTH_SHORT).show();
-                            })
-                            .setNegativeButton("返回", (d, w) -> finish())
-                            .show();
+                    nextAttempt("播放错误 " + error.getErrorCodeName());
                 }
             });
             player.setMediaItem(MediaItem.fromUri(Uri.parse(playUrl)));
@@ -279,6 +365,7 @@ public class PlayerActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        cancelWatchdog();
         if (prepared && player != null) {
             try { store.addHistory(item, player.getCurrentPosition()); } catch (Exception ignored) {}
             player.pause();
@@ -287,6 +374,7 @@ public class PlayerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        cancelWatchdog();
         releasePlayer();
         super.onDestroy();
     }
