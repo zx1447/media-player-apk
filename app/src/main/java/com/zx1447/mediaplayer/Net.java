@@ -71,10 +71,11 @@ public class Net {
     }
 
     public static class Probe {
-        public int code = -1; public long total = -1; public String range = ""; public String host = ""; public String err = "";
+        public int code = -1; public long total = -1; public String range = ""; public String host = ""; public String err = ""; public String ct = ""; public String magic = "";
         public String describe() {
             return "探活HTTP " + code + (code == 206 ? "(支持Range)" : code == 200 ? "(忽略Range)" : "")
                     + (total > 0 ? " 大小" + (total / 1048576) + "MB" : "") + (host.isEmpty() ? "" : " 主机" + host)
+                    + (ct.isEmpty() ? "" : " 类型" + ct) + (magic.isEmpty() ? "" : " 首字节" + magic)
                     + (err.isEmpty() ? "" : " 错误" + err);
         }
     }
@@ -84,12 +85,15 @@ public class Net {
         Probe pr = new Probe();
         try {
             HttpURLConnection c = open(url);
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(10000);
+            c.setConnectTimeout(12000);
+            c.setReadTimeout(15000);
             c.setInstanceFollowRedirects(true);
             c.setRequestProperty("User-Agent", UA);
             c.setRequestProperty("Range", "bytes=0-1");
-            c.setRequestProperty("Accept", "*/*");
+            c.setRequestProperty("Accept", "video/mp4,video/*,*/*;q=0.8");
+            c.setRequestProperty("Accept-Encoding", "identity");
+            c.setRequestProperty("Sec-Fetch-Dest", "video");
+            c.setRequestProperty("Sec-Fetch-Mode", "no-cors");
             String ref = refererFor(new URL(url).getHost());
             if (!ref.isEmpty()) c.setRequestProperty("Referer", ref);
             if (auth != null && !auth.isEmpty()) c.setRequestProperty("Authorization", auth);
@@ -100,6 +104,19 @@ public class Net {
                 try { pr.total = Long.parseLong(pr.range.substring(pr.range.lastIndexOf('/') + 1).trim()); } catch (Exception ignored) {}
             }
             if (pr.total <= 0) pr.total = c.getContentLengthLong();
+            pr.ct = c.getContentType() == null ? "" : c.getContentType();
+            try {
+                InputStream in = pr.code >= 400 ? c.getErrorStream() : c.getInputStream();
+                if (in != null) {
+                    byte[] buf = new byte[16];
+                    int n = in.read(buf);
+                    if (n > 0) {
+                        StringBuilder sb = new StringBuilder();
+                        for (int i = 0; i < n; i++) sb.append(String.format("%02x", buf[i]));
+                        pr.magic = sb.toString();
+                    }
+                }
+            } catch (Exception ignored) {}
             c.disconnect();
             return pr;
         } catch (Exception e) { pr.err = e.getClass().getSimpleName(); return pr; }

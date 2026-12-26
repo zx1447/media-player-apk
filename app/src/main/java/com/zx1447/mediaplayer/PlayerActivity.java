@@ -14,6 +14,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DataSource;
@@ -193,7 +194,7 @@ public class PlayerActivity extends Activity {
         attemptLog.append("尝试").append(attemptIdx + 1).append(":").append(modeName(mode)).append(" ");
         if (attemptIdx > 0) status.setText("换路重试 " + (attemptIdx + 1) + "/" + attempts.length + "（" + modeName(mode) + "）…");
         play(lastUrl, mode);
-        armWatchdog(12000, "缓冲12秒没开始");
+        armWatchdog(25000, "缓冲25秒没开始");
     }
 
     // 缓冲看门狗：一直 00:00 缓冲不报错时，超时自动换下一条路，不再无限等
@@ -284,8 +285,8 @@ public class PlayerActivity extends Activity {
                 .setUserAgent(Net.UA)
                 .setDefaultRequestProperties(headers)
                 .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(12000)
-                .setReadTimeoutMs(15000);
+                .setConnectTimeoutMs(15000)
+                .setReadTimeoutMs(30000);
     }
 
     private void play(String url, int mode) {
@@ -299,7 +300,7 @@ public class PlayerActivity extends Activity {
             DataSource.Factory factory = useRelay
                     ? new DefaultHttpDataSource.Factory().setUserAgent(Net.UA)
                             .setAllowCrossProtocolRedirects(true)
-                            .setConnectTimeoutMs(20000).setReadTimeoutMs(30000)
+                            .setConnectTimeoutMs(20000).setReadTimeoutMs(60000)
                     : dataSourceFactory(url);
             player = new ExoPlayer.Builder(this)
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(factory))
@@ -327,8 +328,8 @@ public class PlayerActivity extends Activity {
                             }
                         }
                     } else if (state == Player.STATE_BUFFERING) {
-                        status.setText(readyThisAttempt ? "缓冲中…（20秒不好自动换路）" : "缓冲中…（12秒没开始自动换路）");
-                        if (readyThisAttempt) armWatchdog(20000, "播放中缓冲20秒");
+                        status.setText(readyThisAttempt ? "缓冲中…（30秒不好自动换路）" : "缓冲中…（25秒没开始自动换路）");
+                        if (readyThisAttempt) armWatchdog(30000, "播放中缓冲30秒");
                     } else if (state == Player.STATE_ENDED) {
                         store.addHistory(item, 0);
                         status.setText("播放完成");
@@ -345,7 +346,13 @@ public class PlayerActivity extends Activity {
                     nextAttempt("播放错误 " + error.getErrorCodeName());
                 }
             });
-            player.setMediaItem(MediaItem.fromUri(Uri.parse(playUrl)));
+            // 强制容器类型：上游 Content-Type 乱给(text/html/octet-stream)时也按 mp4 解析，不靠嗅探猜
+            String low = url.toLowerCase();
+            String mime = low.contains(".mkv") ? MimeTypes.VIDEO_MATROSKA
+                    : low.contains(".webm") ? MimeTypes.VIDEO_WEBM
+                    : low.contains(".m3u8") ? MimeTypes.APPLICATION_M3U8
+                    : MimeTypes.VIDEO_MP4;
+            player.setMediaItem(new MediaItem.Builder().setUri(Uri.parse(playUrl)).setMimeType(mime).build());
             player.prepare();
             player.play();
         } catch (Exception e) {
